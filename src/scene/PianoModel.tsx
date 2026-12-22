@@ -84,6 +84,11 @@ export function PianoModel({ isSoftwareGl, modelUrl = PIANO_MODEL_URL }: PianoMo
         cloned.color = new THREE.Color('#141315');
         cloned.roughness = 0.56;
         cloned.envMapIntensity = 0.35;
+      } else if (matName.includes('Bench_Leather')) {
+        cloned.color = new THREE.Color('#191716');
+        cloned.metalness = 0.02;
+        cloned.roughness = 0.44;
+        cloned.envMapIntensity = 0.58;
       } else {
         cloned.envMapIntensity = 0.55;
       }

@@ -122,6 +122,25 @@ def make_gold_cast_texture(path, size=512):
     write_png_rgb(path, size, size, buf)
 
 
+def make_leather_texture(path, size=512):
+    """Subtle fine-grain black aniline leather texture for the tufted artist bench."""
+    buf = bytearray(size * size * 3)
+    for y in range(size):
+        for x in range(size):
+            n1 = math.sin(x * 0.72 + math.sin(y * 0.31) * 1.4) * math.cos(y * 0.68 + math.cos(x * 0.27) * 1.3)
+            n2 = math.sin(x * 12.9898 + y * 78.233) * 43758.5453
+            h = n2 - math.floor(n2)
+            v = 0.052 + 0.015 * (n1 * 0.5 + 0.5) + 0.008 * h
+            r = int(max(0, min(255, v * 255)))
+            g = int(max(0, min(255, (v * 0.96) * 255)))
+            b = int(max(0, min(255, (v * 0.93) * 255)))
+            idx = (y * size + x) * 3
+            buf[idx] = r
+            buf[idx + 1] = g
+            buf[idx + 2] = b
+    write_png_rgb(path, size, size, buf)
+
+
 # ---------------------------------------------------------------------------
 # Mathematical Steinway Model D outer & inner rim contour
 # ---------------------------------------------------------------------------
@@ -1057,6 +1076,199 @@ def build_under_bracing(outer_pts, mat_spruce, mat_ebony_satin, parent):
         add_cylinder(f"UnderBrace_{i}", (p0[0], p0[1], Z_RIM_BOT + 0.014), (p1[0], p1[1], Z_RIM_BOT + 0.014), 0.036, 0.032, segs=4, mat=mat_spruce, parent=parent)
 
 
+def build_artist_bench(center_x, center_y, mat_ebony_gloss, mat_leather, mat_brass, mat_steel, parent):
+    """
+    Build the official Steinway & Sons (Jansen-made) Concert Artist Bench:
+      - Standard single artist bench dimensions: 54.6 cm (W) x 41.9 cm (D) x 49.5 cm (H, mid-range of 18"-21")
+      - 4 tapered spade legs matching the Model D with subtle brass bottom glides (flush at Z = 0.0)
+      - Beveled ebony hardwood apron box with recessed brushed-steel Micro-A-Just scissor lift hint
+      - Twin side turned adjustment knobs with polished brass collars & end medallions
+      - Crowned plush black leather cushion with sculpted 3D diamond tufting creases, 8 buttons & piping welt
+    """
+    bench = bpy.data.objects.new("Steinway_Artist_Bench", None)
+    bench.location = (center_x, center_y, 0.0)
+    link_obj(bench, parent=parent)
+
+    bw = 0.546   # 21.5 in
+    bd = 0.419   # 16.5 in
+    z_apron_bot = 0.312
+    z_apron_top = 0.398
+    z_skirt_bot = 0.408
+    z_cush_base = 0.422
+    z_cush_top = 0.495  # exact 19.5 in ergonomic concert seat height (mid of 18"-21")
+
+    # 1. Four tapered spade legs matching the piano's concert spade legs
+    lx = bw * 0.5 - 0.034
+    ly = bd * 0.5 - 0.034
+    for idx, (sx, sy) in enumerate(((-1, -1), (1, -1), (-1, 1), (1, 1))):
+        leg_name = f"Bench_Leg_{idx}"
+        px, py = sx * lx, sy * ly
+        mesh = bpy.data.meshes.new(leg_name)
+        bm = bmesh.new()
+        # Smoothly tapered square-chamfered spade leg from Z = 0.016 up to apron top
+        rings = [
+            (0.018, 0.0165, 0.004),
+            (0.045, 0.0185, 0.005),
+            (0.265, 0.0285, 0.007),
+            (z_apron_bot + 0.022, 0.0310, 0.007),
+        ]
+        ring_verts = []
+        for z, hw, ch in rings:
+            c = hw - ch
+            pts = [(-c, -hw), (c, -hw), (hw, -c), (hw, c), (c, hw), (-c, hw), (-hw, c), (-hw, -c)]
+            ring_verts.append([bm.verts.new((px + qx, py + qy, z)) for (qx, qy) in pts])
+        for ri in range(len(ring_verts) - 1):
+            r0, r1 = ring_verts[ri], ring_verts[ri + 1]
+            for i in range(8):
+                j = (i + 1) % 8
+                bm.faces.new((r0[i], r0[j], r1[j], r1[i]))
+        bm.faces.new(ring_verts[0])
+        bm.faces.new(list(reversed(ring_verts[-1])))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bmesh.ops.bevel(bm, geom=[e for e in bm.edges if e.calc_face_angle(0.0) > 0.7], offset=0.0018, segments=1, affect='EDGES', clamp_overlap=True)
+        bm.to_mesh(mesh)
+        bm.free()
+        set_box_uvs(mesh, 2.0)
+        link_obj(bpy.data.objects.new(leg_name, mesh), parent=bench, mat=mat_ebony_gloss, smooth=False)
+
+        # Subtle brass protective ferrule / floor glide sitting flush at Z = 0.0
+        add_cylinder(f"Bench_Ferrule_{idx}", (px, py, 0.004), (px, py, 0.024), 0.0175, 0.0185, segs=16, mat=mat_brass, parent=bench)
+        add_cylinder(f"Bench_Glide_{idx}", (px, py, 0.000), (px, py, 0.005), 0.0165, 0.0175, segs=16, mat=mat_brass, parent=bench)
+
+    # 2. Lower ebony hardwood apron frame
+    apron_h = z_apron_top - z_apron_bot
+    add_box("Bench_Apron", (0, 0, (z_apron_bot + z_apron_top) * 0.5), (bw, bd, apron_h), mat_ebony_gloss, parent=bench, bevel_w=0.006)
+    # Recessed lower decorative step trim
+    add_box("Bench_ApronLip", (0, 0, z_apron_bot + 0.006), (bw + 0.006, bd + 0.006, 0.012), mat_ebony_gloss, parent=bench, bevel_w=0.002)
+
+    # 3. Concealed recessed steel Micro-A-Just scissor lift hint inside the tiny gap
+    add_box("Bench_LiftCore", (0, 0, (z_apron_top + z_skirt_bot) * 0.5), (bw - 0.070, bd - 0.070, 0.022), mat_steel, parent=bench, bevel_w=0.001)
+    for side in (-1, 1):
+        add_cylinder(f"Bench_ScissorA_{side}", (-0.11, side * 0.145, z_apron_top - 0.002), (0.11, side * 0.145, z_skirt_bot + 0.006), 0.0045, 0.0045, segs=8, mat=mat_steel, parent=bench)
+        add_cylinder(f"Bench_ScissorB_{side}", (0.11, side * 0.145, z_apron_top - 0.002), (-0.11, side * 0.145, z_skirt_bot + 0.006), 0.0045, 0.0045, segs=8, mat=mat_steel, parent=bench)
+
+    # 4. Twin side turned adjustment knobs (Jansen / Steinway classic style)
+    z_knob = (z_apron_bot + z_apron_top) * 0.5 + 0.002
+    for side in (-1, 1):
+        x_face = side * (bw * 0.5)
+        # Polished brass collar escutcheon flush against apron side
+        add_cylinder(f"Bench_KnobCollar_{side}", (x_face - side * 0.002, 0, z_knob), (x_face + side * 0.008, 0, z_knob), 0.019, 0.017, segs=24, mat=mat_brass, parent=bench)
+        # Steel shaft
+        add_cylinder(f"Bench_KnobShaft_{side}", (x_face + side * 0.007, 0, z_knob), (x_face + side * 0.022, 0, z_knob), 0.0085, 0.0085, segs=16, mat=mat_steel, parent=bench)
+        # Flared turned ebony wooden grip knob
+        add_cylinder(f"Bench_KnobBody_{side}", (x_face + side * 0.020, 0, z_knob), (x_face + side * 0.044, 0, z_knob), 0.019, 0.027, segs=28, mat=mat_ebony_gloss, parent=bench)
+        # Brass dome center endcap accent
+        add_cylinder(f"Bench_KnobCap_{side}", (x_face + side * 0.043, 0, z_knob), (x_face + side * 0.047, 0, z_knob), 0.012, 0.009, segs=20, mat=mat_brass, parent=bench)
+
+    # 5. Upper wooden seat base frame directly underneath cushion
+    add_box("Bench_SeatFrame", (0, 0, (z_skirt_bot + z_cush_base) * 0.5), (bw + 0.002, bd + 0.002, z_cush_base - z_skirt_bot + 0.006), mat_ebony_gloss, parent=bench, bevel_w=0.003)
+
+    # 6. Sculpted plush diamond-tufted leather cushion (high-res grid with real 3D dimples & creases!)
+    cw = bw + 0.014
+    cd = bd + 0.014
+    nx, ny = 44, 34
+    # Classic 3 - 2 - 3 staggered diamond tufting button layout (8 leather buttons)
+    buttons = [
+        (-0.162, -0.090), (0.000, -0.090), (0.162, -0.090),
+        (-0.081,  0.000), (0.081,  0.000),
+        (-0.162,  0.090), (0.000,  0.090), (0.162,  0.090),
+    ]
+
+    def cushion_height_at(x, y):
+        # Soft pillowed edge drop-off
+        ux = min(1.0, abs(x) / (cw * 0.5))
+        uy = min(1.0, abs(y) / (cd * 0.5))
+        edge_x = 1.0 - ux**5.0
+        edge_y = 1.0 - uy**5.0
+        dome = 0.018 * (1.0 - 0.55 * (ux**2 + uy**2) * 0.5)
+        h = (z_cush_top - z_cush_base - 0.014) * (edge_x * edge_y) + dome * max(0.0, edge_x * edge_y)
+
+        # Real diamond tufting dimple dips at each button position
+        for (bx, by) in buttons:
+            d = math.hypot((x - bx) * 0.95, (y - by) * 1.05)
+            h -= 0.0155 * math.exp(-(d * d) / (0.028 * 0.028))
+
+        # Subtle diagonal diamond fold crease lines connecting buttons
+        dx_d = abs(((x + y * 0.90) + 0.324) % 0.162 - 0.081)
+        dy_d = abs(((x - y * 0.90) + 0.324) % 0.162 - 0.081)
+        crease = math.exp(-(dx_d * dx_d) / (0.008 * 0.008)) + math.exp(-(dy_d * dy_d) / (0.008 * 0.008))
+        mask = max(0.0, (1.0 - ux**3.0) * (1.0 - uy**3.0))
+        h -= 0.0032 * min(1.2, crease) * mask
+        return z_cush_base + max(0.008, h)
+
+    mesh_c = bpy.data.meshes.new("Bench_Leather_Cushion")
+    bm_c = bmesh.new()
+
+    top_grid = []
+    for iy in range(ny + 1):
+        vy = -cd * 0.5 + cd * (iy / ny)
+        row = []
+        for ix in range(nx + 1):
+            vx = -cw * 0.5 + cw * (ix / nx)
+            # Softly round horizontal corners of the leather cushion
+            rx = max(0.0, abs(vx) - (cw * 0.5 - 0.032))
+            ry = max(0.0, abs(vy) - (cd * 0.5 - 0.032))
+            if rx > 0 and ry > 0:
+                ang = math.atan2(ry, rx)
+                vx = math.copysign(cw * 0.5 - 0.032 + 0.032 * math.cos(ang), vx)
+                vy = math.copysign(cd * 0.5 - 0.032 + 0.032 * math.sin(ang), vy)
+            vz = cushion_height_at(vx, vy)
+            row.append(bm_c.verts.new((vx, vy, vz)))
+        top_grid.append(row)
+
+    for iy in range(ny):
+        for ix in range(nx):
+            bm_c.faces.new((
+                top_grid[iy][ix],
+                top_grid[iy][ix + 1],
+                top_grid[iy + 1][ix + 1],
+                top_grid[iy + 1][ix],
+            ))
+
+    # Build clean skirt wall down to z_cush_base so cushion is completely watertight
+    perim_top = (
+        [top_grid[0][ix] for ix in range(nx)]
+        + [top_grid[iy][nx] for iy in range(ny)]
+        + [top_grid[ny][ix] for ix in range(nx, 0, -1)]
+        + [top_grid[iy][0] for iy in range(ny, 0, -1)]
+    )
+    perim_bot = [bm_c.verts.new((v.co.x, v.co.y, z_cush_base)) for v in perim_top]
+    m_p = len(perim_top)
+    for i in range(m_p):
+        j = (i + 1) % m_p
+        bm_c.faces.new((perim_bot[i], perim_bot[j], perim_top[j], perim_top[i]))
+    bm_c.faces.new(list(reversed(perim_bot)))
+
+    bmesh.ops.recalc_face_normals(bm_c, faces=bm_c.faces)
+    bm_c.to_mesh(mesh_c)
+    bm_c.free()
+    set_box_uvs(mesh_c, 2.2)
+    link_obj(bpy.data.objects.new("Bench_Leather_Cushion", mesh_c), parent=bench, mat=mat_leather, smooth=True)
+
+    # 7. Subtle leather welt piping rim right around bottom edge of cushion skirt
+    for i, (px, py, sx, sy) in enumerate((
+        (0, -cd * 0.5, cw - 0.036, 0.009),
+        (0,  cd * 0.5, cw - 0.036, 0.009),
+        (-cw * 0.5, 0, 0.009, cd - 0.036),
+        ( cw * 0.5, 0, 0.009, cd - 0.036),
+    )):
+        add_box(f"Bench_Piping_{i}", (px, py, z_cush_base + 0.003), (sx, sy, 0.009), mat_leather, parent=bench, bevel_w=0.003)
+
+    # 8. Eight domed leather-covered tuft buttons nestled cleanly in the sculpted dimples
+    for idx, (bx, by) in enumerate(buttons):
+        bz = cushion_height_at(bx, by)
+        mesh_b = bpy.data.meshes.new(f"Bench_Button_{idx}")
+        bm_b = bmesh.new()
+        bmesh.ops.create_uvsphere(bm_b, u_segments=14, v_segments=8, radius=0.0095)
+        for v in bm_b.verts:
+            v.co.z *= 0.48
+        bm_b.to_mesh(mesh_b)
+        bm_b.free()
+        btn = bpy.data.objects.new(f"Bench_Button_{idx}", mesh_b)
+        btn.location = (bx, by, bz + 0.003)
+        link_obj(btn, parent=bench, mat=mat_leather, smooth=True)
+
+
 # ---------------------------------------------------------------------------
 # Main build & GLB export
 # ---------------------------------------------------------------------------
@@ -1065,12 +1277,15 @@ def main():
 
     spruce_tex = os.path.join(TEX_DIR, "spruce_soundboard.png")
     gold_tex = os.path.join(TEX_DIR, "gold_plate.png")
+    leather_tex = os.path.join(TEX_DIR, "bench_leather.png")
     make_spruce_texture(spruce_tex, 512)
     make_gold_cast_texture(gold_tex, 512)
+    make_leather_texture(leather_tex, 512)
 
     # Curated Steinway & Sons Concert Grand PBR materials
     mat_ebony_gloss = make_pbr_mat("Piano_Ebony_Gloss", (0.014, 0.014, 0.016), metallic=0.04, roughness=0.075, clearcoat=1.0, clearcoat_rough=0.035)
     mat_ebony_satin = make_pbr_mat("Piano_Ebony_Satin", (0.028, 0.026, 0.026), metallic=0.0, roughness=0.44)
+    mat_leather = make_pbr_mat("Bench_Leather_Black", (0.045, 0.042, 0.040), metallic=0.0, roughness=0.46, clearcoat=0.18, clearcoat_rough=0.38, tex_path=leather_tex)
     mat_ivory = make_pbr_mat("Piano_Key_Ivory", (0.93, 0.90, 0.84), metallic=0.0, roughness=0.20, clearcoat=0.45, clearcoat_rough=0.14)
     mat_brass = make_pbr_mat("Piano_Brass_Polished", (0.83, 0.65, 0.30), metallic=0.96, roughness=0.17)
     mat_gold_plate = make_pbr_mat("Piano_Plate_GoldBronze", (0.76, 0.60, 0.32), metallic=0.82, roughness=0.34, tex_path=gold_tex)
@@ -1117,8 +1332,11 @@ def main():
     # 8. Floor-standing pedal lyre with 3 brass pedals & diagonal stays
     build_lyre_and_pedals(mat_ebony_gloss, mat_brass, mat_felt_red, parent=root)
 
-    # Center horizontally around X=0, Y=0 while keeping floor exactly at Z=0!
-    # Also compute stats
+    # 9. Official Steinway / Jansen Concert Artist Bench aligned to Middle C,
+    #    positioned 24 cm clear in front of the keybed lip so pedals & legs stay showcased
+    build_artist_bench(-0.045, -1.690, mat_ebony_gloss, mat_leather, mat_brass, mat_steel, parent=root)
+
+    # Anchor piano center near world origin so floor plinth ring & camera orbits frame the whole ensemble cleanly
     bpy.context.view_layer.update()
     total_verts = 0
     total_tris = 0
@@ -1139,9 +1357,9 @@ def main():
             max_co.y = max(max_co.y, wc.y)
             max_co.z = max(max_co.z, wc.z)
 
-    # Shift root so bottom rests exactly at Z=0.0 and center sits near origin
+    # Shift root so bottom rests exactly at Z=0.0 and piano body stays balanced near origin
     root.location.z = -min_co.z
-    root.location.y = -((min_co.y + max_co.y) * 0.5)
+    root.location.y = 0.08
     bpy.context.view_layer.update()
 
     print(f"=== Steinway & Sons Model D Built ===")

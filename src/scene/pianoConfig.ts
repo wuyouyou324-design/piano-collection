@@ -37,23 +37,23 @@ export const CAMERA_PRESETS: Record<CameraPresetId, CameraPreset> = {
   hero: {
     id: 'hero',
     label: '經典視角',
-    // Iconic concert-hall 3/4 view with generous bottom clearance above the control dock
-    position: [3.95, 2.15, 3.45],
-    target: [-0.08, 0.50, -0.02],
+    // Classic concert-hall 3/4 view framing the entire Model D and Artist Bench cleanly above the dock
+    position: [4.25, 2.22, 3.72],
+    target: [-0.08, 0.46, 0.14],
     fov: 34,
   },
   keyboard: {
     id: 'keyboard',
-    label: '鍵盤細節',
-    position: [1.05, 1.24, 2.52],
-    target: [-0.02, 0.68, 0.90],
-    fov: 33,
+    label: '鍵盤與座椅',
+    position: [1.55, 1.28, 2.86],
+    target: [-0.04, 0.56, 1.15],
+    fov: 34,
   },
   profile: {
     id: 'profile',
     label: '琴體曲線',
-    position: [4.25, 1.32, -0.22],
-    target: [-0.08, 0.68, -0.04],
+    position: [4.55, 1.32, 0.15],
+    target: [-0.08, 0.60, 0.12],
     fov: 33,
   },
   harp: {

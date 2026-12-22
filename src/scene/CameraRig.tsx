@@ -26,8 +26,8 @@ function getResponsiveFov(baseFov: number, width: number, height: number): numbe
   if (aspect >= 1.0) {
     return baseFov;
   }
-  // Smoothly widen vertical FOV on narrow portrait screens so horizontal piano width fits comfortably
-  return Math.min(62, Math.round(baseFov / Math.pow(aspect, 0.52)));
+  // Widen vertical FOV on narrow portrait screens so both the Model D and Artist Bench fit cleanly
+  return Math.min(72, Math.round(baseFov / Math.pow(aspect, 0.68)));
 }
 
 /**

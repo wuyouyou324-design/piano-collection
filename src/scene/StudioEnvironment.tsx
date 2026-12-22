@@ -214,9 +214,9 @@ export function StudioEnvironment({ isSoftwareGl }: StudioEnvironmentProps) {
         />
       </mesh>
 
-      {/* Subtle brushed champagne-gold inlaid showroom plinth ring */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.003, 0]} name="gold-floor-ring">
-        <ringGeometry args={[2.18, 2.196, 112]} />
+      {/* Subtle brushed champagne-gold inlaid showroom plinth ring framing piano & bench */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.003, 0.14]} name="gold-floor-ring">
+        <ringGeometry args={[2.46, 2.478, 128]} />
         <meshStandardMaterial
           color="#c8a96a"
           metalness={0.92}
@@ -229,8 +229,8 @@ export function StudioEnvironment({ isSoftwareGl }: StudioEnvironmentProps) {
       </mesh>
 
       {/* Faint secondary architectural ring */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.002, 0]} name="gold-floor-ring-outer">
-        <ringGeometry args={[2.56, 2.570, 112]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.002, 0.14]} name="gold-floor-ring-outer">
+        <ringGeometry args={[2.86, 2.872, 128]} />
         <meshStandardMaterial
           color="#6f5f42"
           metalness={0.8}
@@ -241,11 +241,11 @@ export function StudioEnvironment({ isSoftwareGl }: StudioEnvironmentProps) {
         />
       </mesh>
 
-      {/* Grounded radial contact shadow beneath the piano */}
+      {/* Grounded radial contact shadow beneath piano & artist bench */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
-        position={[-0.04, 0.004, -0.02]}
-        scale={[1.05, 1.55, 1]}
+        position={[-0.04, 0.004, 0.12]}
+        scale={[1.12, 1.78, 1]}
         name="contact-shadow-disc"
       >
         <planeGeometry args={[2.45, 2.45]} />
