@@ -1,0 +1,6 @@
+{
+  "name": "Piano Collection",
+  "description": "Interactive 3D showcase featuring the Steinway & Sons Model D concert grand piano in a dark luxury gallery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
