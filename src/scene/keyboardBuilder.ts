@@ -10,6 +10,8 @@ export interface InteractiveKeyEntry {
   restRotationX: number;
   maxDipRadians: number;
   currentDip: number;
+  /** Local X center within the Keyboard_88 group for touch-friendly nearest-key lookup. */
+  centerX: number;
 }
 
 const WHITE_DIP_RAD = 0.072; // ~4.1 deg (~10.8 mm front travel on Steinway D)
@@ -55,6 +57,22 @@ function splitGeometryIntoComponents(geometry: THREE.BufferGeometry): THREE.Buff
       parent[ra] = rb;
     }
   };
+
+  // Weld coincident 3D positions (0.1 mm tolerance) so Blender-exported split-normal
+  // bevel/cap faces of the same key stay united as one solid key mesh (52 white, 36 black).
+  const firstVertexByPos = new Map<string, number>();
+  for (let v = 0; v < vertexCount; v++) {
+    const qx = Math.round(posAttr.getX(v) * 10000);
+    const qy = Math.round(posAttr.getY(v) * 10000);
+    const qz = Math.round(posAttr.getZ(v) * 10000);
+    const key = `${qx},${qy},${qz}`;
+    const prev = firstVertexByPos.get(key);
+    if (prev !== undefined) {
+      union(v, prev);
+    } else {
+      firstVertexByPos.set(key, v);
+    }
+  }
 
   const indices = indexAttr.array;
   for (let i = 0; i < indices.length; i += 3) {
@@ -150,6 +168,52 @@ function splitGeometryIntoComponents(geometry: THREE.BufferGeometry): THREE.Buff
   return parts.map((p) => p.geometry);
 }
 
+export function pickNearestKeyByLocalXZ(
+  entries: ReadonlyArray<Pick<InteractiveKeyEntry, 'meta' | 'centerX'>>,
+  localX: number,
+  localZ: number,
+  blackMaxZ: number
+): number | null {
+  if (entries.length === 0) {
+    return null;
+  }
+
+  // On the rear half of the keybed, allow snapping to a black key when the tap lands close to its center
+  if (localZ <= blackMaxZ + 0.012) {
+    let nearestBlack: number | null = null;
+    let bestBlackDist = Infinity;
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      if (!e.meta.isBlack) {
+        continue;
+      }
+      const d = Math.abs(localX - e.centerX);
+      if (d < bestBlackDist) {
+        bestBlackDist = d;
+        nearestBlack = e.meta.midi;
+      }
+    }
+    if (nearestBlack !== null && bestBlackDist <= 0.0082) {
+      return nearestBlack;
+    }
+  }
+
+  let nearestWhite: number | null = null;
+  let bestWhiteDist = Infinity;
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    if (e.meta.isBlack) {
+      continue;
+    }
+    const d = Math.abs(localX - e.centerX);
+    if (d < bestWhiteDist) {
+      bestWhiteDist = d;
+      nearestWhite = e.meta.midi;
+    }
+  }
+  return nearestWhite;
+}
+
 /**
  * Replaces the merged Keys_White_52 and Keys_Black_36 meshes inside the loaded GLB clone
  * with 88 individual, rear-pivoted key meshes (A0–C8) so each key animates and raycasts
@@ -158,6 +222,8 @@ function splitGeometryIntoComponents(geometry: THREE.BufferGeometry): THREE.Buff
 export function buildInteractiveKeys(root: THREE.Object3D): {
   keysByMidi: Map<number, InteractiveKeyEntry>;
   entries: InteractiveKeyEntry[];
+  hitBoxMesh: THREE.Mesh | null;
+  blackMaxZ: number;
   disposableGeometries: THREE.BufferGeometry[];
   disposableMaterials: THREE.Material[];
 } {
@@ -167,6 +233,11 @@ export function buildInteractiveKeys(root: THREE.Object3D): {
   const disposableMaterials: THREE.Material[] = [];
 
   const { whites, blacks } = buildAllPianoKeysMeta();
+
+  let keyboardParent: THREE.Object3D | null = null;
+  const combinedBox = new THREE.Box3();
+  let hasBounds = false;
+  let blackMaxZ = 1.153;
 
   const processGroup = (
     meshName: string,
@@ -189,6 +260,8 @@ export function buildInteractiveKeys(root: THREE.Object3D): {
       return;
     }
 
+    keyboardParent = sourceObj.parent;
+
     const group = new THREE.Group();
     group.name = `${meshName}_Interactive`;
     group.position.copy(sourceObj.position);
@@ -201,6 +274,11 @@ export function buildInteractiveKeys(root: THREE.Object3D): {
       const box = geo.boundingBox ?? new THREE.Box3().setFromBufferAttribute(
         geo.getAttribute('position') as THREE.BufferAttribute
       );
+      combinedBox.union(box);
+      hasBounds = true;
+      if (meta.isBlack && i === 0) {
+        blackMaxZ = box.max.z;
+      }
 
       // Anchor pivot at rear edge (minZ) and top surface (maxY) so +rotation.x dips front downward
       const pivotX = (box.min.x + box.max.x) * 0.5;
@@ -235,6 +313,7 @@ export function buildInteractiveKeys(root: THREE.Object3D): {
         restRotationX: 0,
         maxDipRadians,
         currentDip: 0,
+        centerX: pivotX,
       };
       keysByMidi.set(meta.midi, entry);
       entries.push(entry);
@@ -249,5 +328,38 @@ export function buildInteractiveKeys(root: THREE.Object3D): {
   processGroup('Keys_White_52', whites, WHITE_DIP_RAD);
   processGroup('Keys_Black_36', blacks, BLACK_DIP_RAD);
 
-  return { keysByMidi, entries, disposableGeometries, disposableMaterials };
+  // Create a slightly padded invisible touch hit-box over the 88 keys so mobile thumbs never miss
+  let hitBoxMesh: THREE.Mesh | null = null;
+  if (keyboardParent && hasBounds) {
+    const padX = 0.03;
+    const padYTop = 0.03;
+    const padYBot = 0.02;
+    const padZRear = 0.035;
+    const padZFront = 0.045;
+
+    const width = (combinedBox.max.x - combinedBox.min.x) + padX * 2;
+    const height = (combinedBox.max.y - combinedBox.min.y) + padYTop + padYBot;
+    const depth = (combinedBox.max.z - combinedBox.min.z) + padZRear + padZFront;
+
+    const hitGeo = new THREE.BoxGeometry(width, height, depth);
+    const hitMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      colorWrite: false,
+      side: THREE.DoubleSide,
+    });
+    hitBoxMesh = new THREE.Mesh(hitGeo, hitMat);
+    hitBoxMesh.name = 'Keyboard_Touch_HitBox';
+    hitBoxMesh.position.set(
+      (combinedBox.min.x + combinedBox.max.x) * 0.5,
+      (combinedBox.min.y - padYBot + combinedBox.max.y + padYTop) * 0.5,
+      (combinedBox.min.z - padZRear + combinedBox.max.z + padZFront) * 0.5
+    );
+    (keyboardParent as THREE.Object3D).add(hitBoxMesh);
+    disposableGeometries.push(hitGeo);
+    disposableMaterials.push(hitMat);
+  }
+
+  return { keysByMidi, entries, hitBoxMesh, blackMaxZ, disposableGeometries, disposableMaterials };
 }

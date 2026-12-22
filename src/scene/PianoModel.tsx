@@ -3,7 +3,7 @@ import { type ThreeEvent, useFrame, useThree } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { PIANO_MODEL_URL } from './pianoConfig';
-import { buildInteractiveKeys } from './keyboardBuilder';
+import { buildInteractiveKeys, pickNearestKeyByLocalXZ } from './keyboardBuilder';
 
 interface PianoModelProps {
   isSoftwareGl: boolean;
@@ -17,6 +17,7 @@ interface PianoModelProps {
 
 const WHITE_ACTIVE_EMISSIVE = new THREE.Color('#2c2112');
 const BLACK_ACTIVE_EMISSIVE = new THREE.Color('#3d2c15');
+const _localHitPoint = new THREE.Vector3();
 
 /**
  * Loads the Blender-authored Steinway & Sons Model D GLB, tunes PBR clearcoat/metallic
@@ -45,7 +46,15 @@ export function PianoModel({
   const onKeyUpRef = useRef(onKeyUpNote);
   onKeyUpRef.current = onKeyUpNote;
 
-  const { clonedScene, keyEntries, keyMeshes, disposableGeometries, disposableMaterials } = useMemo(() => {
+  const {
+    clonedScene,
+    keyEntries,
+    keyMeshes,
+    hitBoxMesh,
+    blackMaxZ,
+    disposableGeometries,
+    disposableMaterials,
+  } = useMemo(() => {
     const root = gltf.scene.clone(true);
 
     root.traverse((obj) => {
@@ -131,6 +140,8 @@ export function PianoModel({
       clonedScene: root,
       keyEntries: split.entries,
       keyMeshes: split.entries.map((entry) => entry.mesh),
+      hitBoxMesh: split.hitBoxMesh,
+      blackMaxZ: split.blackMaxZ,
       disposableGeometries: split.disposableGeometries,
       disposableMaterials: split.disposableMaterials,
     };
@@ -138,6 +149,7 @@ export function PianoModel({
 
   // Dispose cloned materials and split key geometries on unmount / model change
   useEffect(() => {
+    document.body.dataset.interactiveKeyCount = String(keyEntries.length);
     const keyMatSet = new Set<THREE.Material>(disposableMaterials);
     return () => {
       clonedScene.traverse((obj) => {
@@ -156,15 +168,16 @@ export function PianoModel({
       disposableMaterials.forEach((m) => m.dispose());
       disposableGeometries.forEach((g) => g.dispose());
     };
-  }, [clonedScene, disposableGeometries, disposableMaterials]);
+  }, [clonedScene, keyEntries.length, disposableGeometries, disposableMaterials]);
 
-  // Capture-phase pointer interception in Play Mode blocks OrbitControls ONLY when clicking directly on a key
+  // Capture-phase pointer interception in Play Mode blocks OrbitControls (same domElement listener!)
+  // ONLY when pressing directly on a key or the padded keyboard touch zone.
   useEffect(() => {
     const dom = gl.domElement;
     const raycaster = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
 
-    const pickKeyMidi = (clientX: number, clientY: number): number | null => {
+    const pickKeyMidi = (clientX: number, clientY: number, allowPaddedHitBox: boolean): number | null => {
       const rect = dom.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) {
         return null;
@@ -172,12 +185,27 @@ export function PianoModel({
       ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(ndc, camera);
-      const hits = raycaster.intersectObjects(keyMeshes, false);
-      if (hits.length === 0) {
-        return null;
+
+      const exactHits = raycaster.intersectObjects(keyMeshes, false);
+      if (exactHits.length > 0) {
+        const midi = exactHits[0].object.userData?.midi;
+        if (typeof midi === 'number') {
+          return midi;
+        }
       }
-      const midi = hits[0].object.userData?.midi;
-      return typeof midi === 'number' ? midi : null;
+
+      // On mobile/touch or Play Mode, fall back to the slightly padded invisible keyboard box
+      // so thumbs tapping near a thin key still trigger the nearest real key instead of orbiting
+      if (allowPaddedHitBox && hitBoxMesh && hitBoxMesh.parent) {
+        const boxHits = raycaster.intersectObject(hitBoxMesh, false);
+        if (boxHits.length > 0) {
+          _localHitPoint.copy(boxHits[0].point);
+          hitBoxMesh.parent.worldToLocal(_localHitPoint);
+          return pickNearestKeyByLocalXZ(keyEntries, _localHitPoint.x, _localHitPoint.z, blackMaxZ);
+        }
+      }
+
+      return null;
     };
 
     const onCapturePointerDown = (e: PointerEvent) => {
@@ -187,12 +215,17 @@ export function PianoModel({
       if (e.pointerType === 'mouse' && e.button !== 0) {
         return;
       }
-      const midi = pickKeyMidi(e.clientX, e.clientY);
+      const midi = pickKeyMidi(e.clientX, e.clientY, true);
       if (midi === null) {
         return;
       }
-      // Prevent OrbitControls from starting a camera drag while intentionally playing a 3D key
+      // CRITICAL: stopImmediatePropagation blocks OrbitControls' listener attached to the SAME domElement
+      e.stopImmediatePropagation();
       e.stopPropagation();
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+
       const prev = pointerNotesRef.current.get(e.pointerId);
       if (prev !== undefined && prev !== midi) {
         onKeyUpRef.current(prev);
@@ -200,6 +233,41 @@ export function PianoModel({
       pointerNotesRef.current.set(e.pointerId, midi);
       onKeyDownRef.current(midi, 0.88);
       invalidate();
+    };
+
+    const onCapturePointerMove = (e: PointerEvent) => {
+      if (!playModeRef.current) {
+        return;
+      }
+      const currentMidi = pointerNotesRef.current.get(e.pointerId);
+      if (currentMidi === undefined) {
+        return;
+      }
+      // Pointer is actively playing keys: never let OrbitControls rotate while sliding across keys
+      e.stopImmediatePropagation();
+      e.stopPropagation();
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+      const nextMidi = pickKeyMidi(e.clientX, e.clientY, true);
+      if (nextMidi !== null && nextMidi !== currentMidi) {
+        onKeyUpRef.current(currentMidi);
+        pointerNotesRef.current.set(e.pointerId, nextMidi);
+        onKeyDownRef.current(nextMidi, 0.82);
+        invalidate();
+      }
+    };
+
+    const onCaptureTouchStart = (e: TouchEvent) => {
+      if (!playModeRef.current || e.touches.length !== 1) {
+        return;
+      }
+      const touch = e.touches[0];
+      const midi = pickKeyMidi(touch.clientX, touch.clientY, true);
+      if (midi !== null && e.cancelable) {
+        // Prevent mobile Safari/Chrome synthetic scrolling or touch-drag hijack over the keys
+        e.preventDefault();
+      }
     };
 
     const releasePointer = (pointerId: number) => {
@@ -217,11 +285,15 @@ export function PianoModel({
     const onWindowPointerUp = (e: PointerEvent) => releasePointer(e.pointerId);
     const onWindowPointerCancel = (e: PointerEvent) => releasePointer(e.pointerId);
 
-    dom.addEventListener('pointerdown', onCapturePointerDown, { capture: true });
+    dom.addEventListener('pointerdown', onCapturePointerDown, { capture: true, passive: false });
+    dom.addEventListener('pointermove', onCapturePointerMove, { capture: true, passive: false });
+    dom.addEventListener('touchstart', onCaptureTouchStart, { capture: true, passive: false });
     window.addEventListener('pointerup', onWindowPointerUp);
     window.addEventListener('pointercancel', onWindowPointerCancel);
     return () => {
       dom.removeEventListener('pointerdown', onCapturePointerDown, { capture: true });
+      dom.removeEventListener('pointermove', onCapturePointerMove, { capture: true });
+      dom.removeEventListener('touchstart', onCaptureTouchStart, { capture: true });
       window.removeEventListener('pointerup', onWindowPointerUp);
       window.removeEventListener('pointercancel', onWindowPointerCancel);
       if (showcaseTapRef.current) {
@@ -229,7 +301,7 @@ export function PianoModel({
       }
       dom.style.cursor = '';
     };
-  }, [gl, camera, keyMeshes, invalidate]);
+  }, [gl, camera, keyEntries, keyMeshes, hitBoxMesh, blackMaxZ, invalidate]);
 
   // Smooth rear-hinged key depression & return animation (zero React re-renders per frame)
   useFrame((_, delta) => {
