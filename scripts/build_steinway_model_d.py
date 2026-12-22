@@ -644,9 +644,8 @@ def build_keyboard_88(mat_ivory, mat_ebony_satin, mat_ebony_gloss, mat_felt_red,
             (-1.170, 0.778),
             (-1.050, 0.818),
             (-0.960, 0.895),
-            (-0.910, 0.958),
-            (-0.850, 0.958),
-            (-0.850, 0.620),
+            (-0.923, 0.946),
+            (-0.923, 0.620),
         ]
         mesh_arm = bpy.data.meshes.new(f"CheekArm_{side}")
         bm_arm = bmesh.new()
@@ -924,24 +923,30 @@ def build_interior_harp(outer_pts, inner_pts, mat_spruce, mat_gold_plate, mat_eb
         p0, p1 = bridge_treble[i], bridge_treble[i + 1]
         add_cylinder(f"Felt_Tail_{i}", (p0[0] - 0.03, p0[1] + 0.14, Z_STRINGS - 0.005), (p1[0] - 0.03, p1[1] + 0.14, Z_STRINGS - 0.005), 0.007, 0.007, segs=8, mat=mat_felt_red, parent=interior)
 
-    # 6. Bright steel treble strings fanning from pinblock back to tail/bentside hitch pins!
+    # 6. Bright steel treble strings fanning from pinblock back to hitch pins strictly inside rim!
+    safe_string_poly = inset_polygon(outer_pts, RIM_THICK + 0.048)
     bm_steel = bmesh.new()
     for i in range(56):
         t = i / 55.0
         sx0 = -0.34 + t * 0.94
         sy0 = -0.50
-        # Target along curved rear/bentside edge
-        sx1 = -0.38 + t * 0.96
+        # Target strictly inside the curved rear/bentside rim perimeter (never poking through!)
+        sx1 = -0.38 + t * 0.94
+        max_safe_y = max_y_at_x(safe_string_poly, sx1)
+        if not max_safe_y or max_safe_y <= sy0 + 0.14:
+            continue
         if sx1 < -0.18:
-            sy1 = min(1.30, max_y_at_x(plate_pts, sx1) - 0.05)
+            sy1 = min(1.26, max_safe_y - 0.025)
         elif sx1 < 0.12:
-            sy1 = min(1.22, max_y_at_x(plate_pts, sx1) - 0.06)
+            sy1 = min(1.18, max_safe_y - 0.035)
         else:
-            sy1 = max(-0.22, min(0.75, 1.05 - (sx1 - 0.12) * 2.45))
+            sy1 = min(max_safe_y - 0.045, 1.05 - (sx1 - 0.12) * 2.45)
+        if sy1 <= sy0 + 0.14 or not point_in_poly(sx1, sy1, safe_string_poly):
+            continue
         v0 = Vector((sx0, sy0, Z_STRINGS))
         v1 = Vector((sx1, sy1, Z_STRINGS))
         d = v1 - v0
-        if d.length < 0.12:
+        if d.length < 0.14:
             continue
         q = Vector((0, 0, 1)).rotation_difference(d.normalized())
         mat_s = Matrix.Translation((v0 + v1) * 0.5) @ q.to_matrix().to_4x4()
@@ -952,14 +957,17 @@ def build_interior_harp(outer_pts, inner_pts, mat_spruce, mat_gold_plate, mat_eb
     bm_steel.free()
     link_obj(bpy.data.objects.new("Strings_Treble_Steel", m_steel), parent=interior, mat=mat_steel, smooth=True)
 
-    # 7. Overstrung copper-wound bass strings crossing diagonally over the steel treble choir!
+    # 7. Overstrung copper-wound bass strings crossing diagonally strictly inside rim!
     bm_copper = bmesh.new()
     for i in range(26):
         t = i / 25.0
         bx0 = -0.64 + t * 0.28
         by0 = -0.49
-        bx1 = -0.22 + t * 0.34
-        by1 = 1.24 - t * 0.38
+        bx1 = -0.22 + t * 0.32
+        max_safe_y = max_y_at_x(safe_string_poly, bx1)
+        by1 = min(1.22 - t * 0.38, (max_safe_y - 0.035) if max_safe_y else 0.6)
+        if by1 <= by0 + 0.16 or not point_in_poly(bx1, by1, safe_string_poly):
+            continue
         v0 = Vector((bx0, by0, Z_BASS_STRINGS))
         v1 = Vector((bx1, by1, Z_BASS_STRINGS))
         d = v1 - v0
@@ -1305,9 +1313,10 @@ def main():
     # 1. Outer bent maple rim case (hollow beveled shell)
     build_extruded_ring("Case_Rim_Shell", outer_pts, inner_pts, Z_RIM_BOT, Z_RIM_TOP, bevel_w=0.008, mat=mat_ebony_gloss, parent=root)
 
-    # Subtle bottom stepped molding bead around outer rim silhouette
-    bead_outer = inset_polygon(outer_pts, -0.006)
-    build_extruded_ring("Case_Rim_BottomBead", bead_outer, outer_pts, Z_RIM_BOT, Z_RIM_BOT + 0.022, bevel_w=0.003, mat=mat_ebony_gloss, parent=root)
+    # Subtle bottom stepped molding bead tucked cleanly inside rim wall (zero coplanar overlap!)
+    bead_outer = inset_polygon(outer_pts, -0.007)
+    bead_inner = inset_polygon(outer_pts, 0.008)
+    build_extruded_ring("Case_Rim_BottomBead", bead_outer, bead_inner, Z_RIM_BOT - 0.001, Z_RIM_BOT + 0.022, bevel_w=0.003, mat=mat_ebony_gloss, parent=root)
 
     # 2. Under-case spruce braces
     build_under_bracing(outer_pts, mat_spruce, mat_ebony_satin, parent=root)
