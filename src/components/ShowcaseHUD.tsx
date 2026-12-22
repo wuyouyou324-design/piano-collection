@@ -1,18 +1,31 @@
-import { ChevronDown, ChevronUp, Pause, Play, RotateCcw } from 'lucide-react';
+import { ChevronDown, ChevronUp, Music, Pause, Play, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import type { AudioEngineSnapshot } from '../audio/pianoAudioEngine';
 import {
   CAMERA_PRESET_ORDER,
   CAMERA_PRESETS,
   type CameraPresetId,
 } from '../scene/pianoConfig';
+import { PlayControlsPanel } from './PlayControlsPanel';
 
 interface ShowcaseHUDProps {
   activePreset: CameraPresetId;
   autoRotate: boolean;
   controlsExpanded: boolean;
+  playMode: boolean;
+  playPanelOpen: boolean;
+  audio: AudioEngineSnapshot;
+  volume: number;
+  muted: boolean;
+  activeMidis: number[];
   onSelectPreset: (preset: CameraPresetId) => void;
   onToggleAutoRotate: () => void;
   onResetView: () => void;
   onToggleControls: () => void;
+  onTogglePlayMode: () => void;
+  onTogglePlayPanel: () => void;
+  onVolumeChange: (value: number) => void;
+  onToggleMute: () => void;
+  onRetryAudio: () => void;
 }
 
 /**
@@ -24,10 +37,21 @@ export function ShowcaseHUD({
   activePreset,
   autoRotate,
   controlsExpanded,
+  playMode,
+  playPanelOpen,
+  audio,
+  volume,
+  muted,
+  activeMidis,
   onSelectPreset,
   onToggleAutoRotate,
   onResetView,
   onToggleControls,
+  onTogglePlayMode,
+  onTogglePlayPanel,
+  onVolumeChange,
+  onToggleMute,
+  onRetryAudio,
 }: ShowcaseHUDProps) {
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between">
@@ -44,20 +68,20 @@ export function ShowcaseHUD({
         </p>
       </header>
 
-      {/* Bottom-center unified collapsible control dock */}
-      <div className="flex flex-col items-center px-3 pb-4 sm:px-6 sm:pb-6">
+      {/* Bottom-center unified collapsible control dock with soft scrim for crisp caption legibility */}
+      <div className="relative flex flex-col items-center bg-gradient-to-t from-[#09090b]/82 via-[#09090b]/30 to-transparent px-3 pb-4 pt-10 sm:px-6 sm:pb-6 sm:pt-12">
         <div
-          className={`pointer-events-auto flex max-w-[min(940px,96vw)] flex-col items-center transition-transform duration-300 ease-out ${
+          className={`flex w-fit max-w-[min(1040px,96vw)] flex-col items-center transition-transform duration-300 ease-out ${
             controlsExpanded ? 'translate-y-0' : 'translate-y-[calc(100%-30px)]'
           }`}
         >
-          {/* Quiet collapse / expand tab */}
+          {/* Quiet collapse / expand tab anchored cleanly at the top of the unified dock */}
           <button
             type="button"
             onClick={onToggleControls}
             aria-expanded={controlsExpanded}
             aria-label={controlsExpanded ? '隱藏控制列' : '顯示控制列'}
-            className="inline-flex h-[30px] items-center gap-1.5 border border-b-0 border-white/12 bg-[rgba(14,14,17,0.92)] px-4 text-[11px] font-medium tracking-[0.12em] text-[#b8b1a5] transition-colors hover:text-[#f4efe6] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c8a96a]"
+            className="pointer-events-auto inline-flex h-[30px] items-center gap-1.5 border border-b-0 border-white/12 bg-[rgba(14,14,17,0.94)] px-4 text-[11px] font-medium tracking-[0.12em] text-[#b8b1a5] transition-colors hover:text-[#f4efe6] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c8a96a]"
           >
             {controlsExpanded ? (
               <>
@@ -72,11 +96,61 @@ export function ShowcaseHUD({
             )}
           </button>
 
+          {/* Toggleable playing controls panel seamlessly stacked directly above the main control strip */}
+          {controlsExpanded && (
+            <PlayControlsPanel
+              visible={playPanelOpen}
+              audio={audio}
+              volume={volume}
+              muted={muted}
+              activeMidis={activeMidis}
+              onVolumeChange={onVolumeChange}
+              onToggleMute={onToggleMute}
+              onRetryAudio={onRetryAudio}
+            />
+          )}
+
           {/* Compact horizontal control strip (solid rgba, zero backdrop-filter) */}
           <nav
-            aria-label="視角與展示控制"
-            className="flex w-full flex-wrap items-center justify-center gap-1 border border-white/12 bg-[rgba(14,14,17,0.92)] p-1.5 sm:flex-nowrap sm:gap-1.5 sm:px-2.5 sm:py-2"
+            aria-label="視角與演奏控制"
+            className="pointer-events-auto flex w-auto max-w-full flex-wrap items-center justify-center gap-1 border border-white/12 bg-[rgba(14,14,17,0.92)] p-1.5 sm:flex-nowrap sm:gap-1.5 sm:px-2.5 sm:py-2"
           >
+            {/* Play mode & audio panel toggle */}
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-pressed={playMode}
+                onClick={onTogglePlayMode}
+                className={`inline-flex min-h-[38px] whitespace-nowrap shrink-0 items-center gap-1.5 border px-3 text-xs font-medium tracking-[0.08em] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c8a96a] sm:min-h-[40px] sm:px-4 ${
+                  playMode
+                    ? 'border-[#c8a96a]/80 bg-[#c8a96a]/22 text-[#f4efe6]'
+                    : 'border-[#c8a96a]/40 bg-[#c8a96a]/8 text-[#dfc287] hover:border-[#c8a96a]/70 hover:bg-[#c8a96a]/16'
+                }`}
+              >
+                <Music className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{playMode ? '演奏模式中' : '演奏模式'}</span>
+              </button>
+
+              <button
+                type="button"
+                aria-expanded={playPanelOpen}
+                aria-label={playPanelOpen ? '收合音源面板' : '展開音源面板'}
+                onClick={onTogglePlayPanel}
+                className={`inline-flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center border px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c8a96a] sm:min-h-[40px] sm:min-w-[40px] ${
+                  playPanelOpen
+                    ? 'border-[#c8a96a]/55 bg-[#c8a96a]/14 text-[#dfc287]'
+                    : 'border-white/10 text-[#9b958a] hover:bg-white/[0.04] hover:text-[#f4efe6]'
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div
+              className="hidden h-5 w-px bg-white/12 sm:block"
+              aria-hidden="true"
+            />
+
             {/* Camera view buttons */}
             <div className="flex items-center gap-0.5 sm:gap-1">
               {CAMERA_PRESET_ORDER.map((presetId) => {
@@ -112,7 +186,7 @@ export function ShowcaseHUD({
                 aria-pressed={autoRotate}
                 aria-label={autoRotate ? '暫停自動旋轉' : '開啟自動旋轉'}
                 onClick={onToggleAutoRotate}
-                className={`inline-flex min-h-[38px] whitespace-nowrap shrink-0 items-center gap-1.5 border px-2.5 text-xs tracking-[0.06em] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c8a96a] sm:min-h-[40px] sm:px-3.5 ${
+                className={`inline-flex min-h-[38px] whitespace-nowrap shrink-0 items-center gap-1.5 border px-2.5 text-xs tracking-[0.06em] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c8a96a] sm:min-h-[40px] sm:px-3 ${
                   autoRotate
                     ? 'border-[#c8a96a]/45 text-[#dfc287] hover:bg-[#c8a96a]/12'
                     : 'border-transparent text-[#9b958a] hover:bg-white/[0.04] hover:text-[#f4efe6]'
@@ -123,14 +197,14 @@ export function ShowcaseHUD({
                 ) : (
                   <Play className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
-                <span>{autoRotate ? '自動旋轉中' : '自動旋轉'}</span>
+                <span className="hidden md:inline">{autoRotate ? '自動旋轉中' : '自動旋轉'}</span>
               </button>
 
               <button
                 type="button"
                 onClick={onResetView}
                 aria-label="重置視角"
-                className="inline-flex min-h-[38px] whitespace-nowrap shrink-0 items-center gap-1.5 border border-white/16 bg-white/[0.04] px-3 text-xs font-medium tracking-[0.08em] text-[#f4efe6] transition-colors hover:border-[#c8a96a]/65 hover:bg-[#c8a96a]/15 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c8a96a] sm:min-h-[40px] sm:px-4"
+                className="inline-flex min-h-[38px] whitespace-nowrap shrink-0 items-center gap-1.5 border border-white/16 bg-white/[0.04] px-3 text-xs font-medium tracking-[0.08em] text-[#f4efe6] transition-colors hover:border-[#c8a96a]/65 hover:bg-[#c8a96a]/15 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c8a96a] sm:min-h-[40px] sm:px-3.5"
               >
                 <RotateCcw className="h-3.5 w-3.5 text-[#c8a96a]" aria-hidden="true" />
                 <span>重置視角</span>
@@ -142,7 +216,9 @@ export function ShowcaseHUD({
         {/* Quiet unobtrusive interaction guide on desktop */}
         {controlsExpanded && (
           <p className="mt-2.5 hidden text-[11px] tracking-[0.12em] text-[#9b958a]/85 sm:block">
-            拖曳旋轉 · 滾輪縮放 · R 重置視角 · H 隱藏控制列
+            {playMode
+              ? '點擊 3D 琴鍵或按 A–L / W E T Y U 演奏 · 空白處拖曳旋轉視角 · R 重置視角'
+              : '拖曳旋轉 · 滾輪縮放 · 點擊琴鍵試音 · R 重置視角 · H 隱藏控制列'}
           </p>
         )}
       </div>

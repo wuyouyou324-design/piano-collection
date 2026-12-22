@@ -1,0 +1,13 @@
+Salamander Grand Piano Samples (Web-Optimized MP3 Subset)
+=========================================================
+
+Instrument: Yamaha C5 Grand Piano
+Original Recording & Sampling: Alexander Holm
+License: Creative Commons Attribution 3.0 Unported (CC BY 3.0)
+         https://creativecommons.org/licenses/by/3.0/
+
+MP3 Distribution Source: Tone.js Audio Repository
+                         https://github.com/Tonejs/audio/tree/master/salamander
+
+Files included (22 pitch zones spanning A0–C8, ~1.5 MB total):
+A0, Ds1, A1, Ds2, A2, C3, Ds3, Fs3, A3, C4, Ds4, Fs4, A4, C5, Ds5, Fs5, A5, C6, Fs6, C7, Fs7, C8

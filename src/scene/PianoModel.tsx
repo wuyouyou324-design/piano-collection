@@ -1,21 +1,51 @@
-import { useEffect, useMemo } from 'react';
+import { type MutableRefObject, useEffect, useMemo, useRef } from 'react';
+import { type ThreeEvent, useFrame, useThree } from '@react-three/fiber';
 import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { PIANO_MODEL_URL } from './pianoConfig';
+import { buildInteractiveKeys } from './keyboardBuilder';
 
 interface PianoModelProps {
   isSoftwareGl: boolean;
   modelUrl?: string;
+  playMode: boolean;
+  activeMidisRef: MutableRefObject<Set<number>>;
+  keyVersionRef: MutableRefObject<number>;
+  onKeyDownNote: (midi: number, velocity?: number) => void;
+  onKeyUpNote: (midi: number) => void;
 }
 
-/**
- * Loads the Blender-authored Steinway & Sons Model D GLB and tunes PBR clearcoat/metallic
- * response so studio softbox strips glide richly across the black lacquer and brass harp.
- */
-export function PianoModel({ isSoftwareGl, modelUrl = PIANO_MODEL_URL }: PianoModelProps) {
-  const gltf = useGLTF(modelUrl);
+const WHITE_ACTIVE_EMISSIVE = new THREE.Color('#2c2112');
+const BLACK_ACTIVE_EMISSIVE = new THREE.Color('#3d2c15');
 
-  const clonedScene = useMemo(() => {
+/**
+ * Loads the Blender-authored Steinway & Sons Model D GLB, tunes PBR clearcoat/metallic
+ * response, and splits the 88 keys into individually playable, rear-pivoted meshes.
+ */
+export function PianoModel({
+  isSoftwareGl,
+  modelUrl = PIANO_MODEL_URL,
+  playMode,
+  activeMidisRef,
+  keyVersionRef,
+  onKeyDownNote,
+  onKeyUpNote,
+}: PianoModelProps) {
+  const gltf = useGLTF(modelUrl);
+  const { invalidate, gl, camera } = useThree();
+
+  // Track which MIDI note each active pointer pressed so dragging off a key still releases cleanly
+  const pointerNotesRef = useRef(new Map<number, number>());
+  const showcaseTapRef = useRef<{ pointerId: number; midi: number; x: number; y: number; timer: number } | null>(null);
+  const lastSeenVersionRef = useRef(-1);
+  const playModeRef = useRef(playMode);
+  playModeRef.current = playMode;
+  const onKeyDownRef = useRef(onKeyDownNote);
+  onKeyDownRef.current = onKeyDownNote;
+  const onKeyUpRef = useRef(onKeyUpNote);
+  onKeyUpRef.current = onKeyUpNote;
+
+  const { clonedScene, keyEntries, keyMeshes, disposableGeometries, disposableMaterials } = useMemo(() => {
     const root = gltf.scene.clone(true);
 
     root.traverse((obj) => {
@@ -96,24 +126,227 @@ export function PianoModel({ isSoftwareGl, modelUrl = PIANO_MODEL_URL }: PianoMo
       obj.material = cloned;
     });
 
-    return root;
+    const split = buildInteractiveKeys(root);
+    return {
+      clonedScene: root,
+      keyEntries: split.entries,
+      keyMeshes: split.entries.map((entry) => entry.mesh),
+      disposableGeometries: split.disposableGeometries,
+      disposableMaterials: split.disposableMaterials,
+    };
   }, [gltf.scene, isSoftwareGl]);
 
+  // Dispose cloned materials and split key geometries on unmount / model change
   useEffect(() => {
+    const keyMatSet = new Set<THREE.Material>(disposableMaterials);
     return () => {
       clonedScene.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           if (Array.isArray(obj.material)) {
-            obj.material.forEach((m) => m.dispose());
-          } else {
-            obj.material?.dispose();
+            obj.material.forEach((m) => {
+              if (!keyMatSet.has(m)) {
+                m.dispose();
+              }
+            });
+          } else if (obj.material && !keyMatSet.has(obj.material)) {
+            obj.material.dispose();
           }
         }
       });
+      disposableMaterials.forEach((m) => m.dispose());
+      disposableGeometries.forEach((g) => g.dispose());
     };
-  }, [clonedScene]);
+  }, [clonedScene, disposableGeometries, disposableMaterials]);
 
-  return <primitive object={clonedScene} name="steinway-model-d-root" />;
+  // Capture-phase pointer interception in Play Mode blocks OrbitControls ONLY when clicking directly on a key
+  useEffect(() => {
+    const dom = gl.domElement;
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+
+    const pickKeyMidi = (clientX: number, clientY: number): number | null => {
+      const rect = dom.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        return null;
+      }
+      ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(ndc, camera);
+      const hits = raycaster.intersectObjects(keyMeshes, false);
+      if (hits.length === 0) {
+        return null;
+      }
+      const midi = hits[0].object.userData?.midi;
+      return typeof midi === 'number' ? midi : null;
+    };
+
+    const onCapturePointerDown = (e: PointerEvent) => {
+      if (!playModeRef.current) {
+        return;
+      }
+      if (e.pointerType === 'mouse' && e.button !== 0) {
+        return;
+      }
+      const midi = pickKeyMidi(e.clientX, e.clientY);
+      if (midi === null) {
+        return;
+      }
+      // Prevent OrbitControls from starting a camera drag while intentionally playing a 3D key
+      e.stopPropagation();
+      const prev = pointerNotesRef.current.get(e.pointerId);
+      if (prev !== undefined && prev !== midi) {
+        onKeyUpRef.current(prev);
+      }
+      pointerNotesRef.current.set(e.pointerId, midi);
+      onKeyDownRef.current(midi, 0.88);
+      invalidate();
+    };
+
+    const releasePointer = (pointerId: number) => {
+      const midi = pointerNotesRef.current.get(pointerId);
+      if (midi !== undefined) {
+        pointerNotesRef.current.delete(pointerId);
+        onKeyUpRef.current(midi);
+        invalidate();
+      }
+      if (showcaseTapRef.current && showcaseTapRef.current.pointerId === pointerId) {
+        showcaseTapRef.current = null;
+      }
+    };
+
+    const onWindowPointerUp = (e: PointerEvent) => releasePointer(e.pointerId);
+    const onWindowPointerCancel = (e: PointerEvent) => releasePointer(e.pointerId);
+
+    dom.addEventListener('pointerdown', onCapturePointerDown, { capture: true });
+    window.addEventListener('pointerup', onWindowPointerUp);
+    window.addEventListener('pointercancel', onWindowPointerCancel);
+    return () => {
+      dom.removeEventListener('pointerdown', onCapturePointerDown, { capture: true });
+      window.removeEventListener('pointerup', onWindowPointerUp);
+      window.removeEventListener('pointercancel', onWindowPointerCancel);
+      if (showcaseTapRef.current) {
+        window.clearTimeout(showcaseTapRef.current.timer);
+      }
+      dom.style.cursor = '';
+    };
+  }, [gl, camera, keyMeshes, invalidate]);
+
+  // Smooth rear-hinged key depression & return animation (zero React re-renders per frame)
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.08);
+    const active = activeMidisRef.current;
+    const versionChanged = keyVersionRef.current !== lastSeenVersionRef.current;
+    lastSeenVersionRef.current = keyVersionRef.current;
+
+    let anyMoving = false;
+    const pressLambda = 34; // crisp mechanical key strike response
+    const releaseLambda = 18; // natural felt/spring return
+
+    for (let i = 0; i < keyEntries.length; i++) {
+      const entry = keyEntries[i];
+      const isDown = active.has(entry.meta.midi);
+      const targetDip = isDown ? entry.maxDipRadians : 0;
+      const diff = targetDip - entry.currentDip;
+
+      if (Math.abs(diff) > 0.0004) {
+        const lambda = isDown ? pressLambda : releaseLambda;
+        if (isSoftwareGl) {
+          // Snap crisply under on-demand software WebGL so screenshots accurately show depressed keys
+          entry.currentDip = targetDip;
+        } else {
+          entry.currentDip += diff * (1 - Math.exp(-lambda * dt));
+          anyMoving = true;
+        }
+        entry.pivot.rotation.x = entry.restRotationX + entry.currentDip;
+      } else if (entry.currentDip !== targetDip) {
+        entry.currentDip = targetDip;
+        entry.pivot.rotation.x = entry.restRotationX + targetDip;
+      }
+
+      const targetEmissive = isDown
+        ? entry.meta.isBlack
+          ? BLACK_ACTIVE_EMISSIVE
+          : WHITE_ACTIVE_EMISSIVE
+        : entry.restEmissive;
+      if (!entry.material.emissive.equals(targetEmissive)) {
+        entry.material.emissive.copy(targetEmissive);
+      }
+    }
+
+    if (anyMoving || (isSoftwareGl && versionChanged)) {
+      invalidate();
+    }
+  });
+
+  // In Showcase Mode, preserve full orbit/touch drag while still allowing quick clicks/taps on keys to play
+  const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
+    if (playModeRef.current) {
+      return;
+    }
+    const midi = e.object.userData?.midi;
+    if (typeof midi !== 'number') {
+      return;
+    }
+    if (e.button !== 0 && e.pointerType === 'mouse') {
+      return;
+    }
+    e.stopPropagation();
+    showcaseTapRef.current = {
+      pointerId: e.pointerId,
+      midi,
+      x: e.clientX,
+      y: e.clientY,
+      timer: 0,
+    };
+  };
+
+  const handlePointerUp = (e: ThreeEvent<PointerEvent>) => {
+    if (playModeRef.current) {
+      return;
+    }
+    const midi = e.object.userData?.midi;
+    if (typeof midi !== 'number') {
+      return;
+    }
+    const tap = showcaseTapRef.current;
+    if (tap && tap.pointerId === e.pointerId) {
+      showcaseTapRef.current = null;
+      const moved = Math.hypot(e.clientX - tap.x, e.clientY - tap.y);
+      if (moved < 8) {
+        onKeyDownRef.current(tap.midi, 0.86);
+        invalidate();
+        tap.timer = window.setTimeout(() => {
+          onKeyUpRef.current(tap.midi);
+          invalidate();
+        }, 420);
+      }
+    }
+  };
+
+  const handlePointerOver = (e: ThreeEvent<PointerEvent>) => {
+    if (typeof e.object.userData?.midi === 'number') {
+      e.stopPropagation();
+      gl.domElement.style.cursor = 'pointer';
+    }
+  };
+
+  const handlePointerOut = (e: ThreeEvent<PointerEvent>) => {
+    if (typeof e.object.userData?.midi === 'number') {
+      gl.domElement.style.cursor = '';
+    }
+  };
+
+  return (
+    <primitive
+      object={clonedScene}
+      name="steinway-model-d-root"
+      onPointerDown={handlePointerDown}
+      onPointerUp={handlePointerUp}
+      onPointerOver={handlePointerOver}
+      onPointerOut={handlePointerOut}
+    />
+  );
 }
 
 useGLTF.preload(PIANO_MODEL_URL);
+

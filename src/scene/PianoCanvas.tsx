@@ -1,5 +1,5 @@
-import { Suspense, useCallback, useEffect, useState } from 'react';
-import { Canvas } from '@react-three/fiber';
+import { type MutableRefObject, Suspense, useCallback, useEffect, useState } from 'react';
+import { Canvas, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { CAMERA_PRESETS, type CameraPresetId, PIANO_MODEL_URL } from './pianoConfig';
 import { PianoModel } from './PianoModel';
@@ -12,12 +12,31 @@ interface PianoCanvasProps {
   autoRotate: boolean;
   isSoftwareGl: boolean;
   modelUrl?: string;
+  playMode: boolean;
+  activeMidisRef: MutableRefObject<Set<number>>;
+  keyVersionRef: MutableRefObject<number>;
+  invalidateRef: MutableRefObject<(() => void) | null>;
+  onKeyDownNote: (midi: number, velocity?: number) => void;
+  onKeyUpNote: (midi: number) => void;
   onUserInteractStart: () => void;
   onContextLost: () => void;
   onModelReady: () => void;
 }
 
-function ReadySignal({ onReady }: { onReady: () => void }) {
+function ReadySignal({
+  onReady,
+  invalidateRef,
+}: {
+  onReady: () => void;
+  invalidateRef: MutableRefObject<(() => void) | null>;
+}) {
+  const { invalidate } = useThree();
+  useEffect(() => {
+    invalidateRef.current = invalidate;
+    return () => {
+      invalidateRef.current = null;
+    };
+  }, [invalidate, invalidateRef]);
   useEffect(() => {
     onReady();
   }, [onReady]);
@@ -34,6 +53,12 @@ export function PianoCanvas({
   autoRotate,
   isSoftwareGl,
   modelUrl = PIANO_MODEL_URL,
+  playMode,
+  activeMidisRef,
+  keyVersionRef,
+  invalidateRef,
+  onKeyDownNote,
+  onKeyUpNote,
   onUserInteractStart,
   onContextLost,
   onModelReady,
@@ -91,8 +116,16 @@ export function PianoCanvas({
       >
         <StudioEnvironment isSoftwareGl={isSoftwareGl} />
         <Suspense fallback={null}>
-          <PianoModel isSoftwareGl={isSoftwareGl} modelUrl={modelUrl} />
-          <ReadySignal onReady={onModelReady} />
+          <PianoModel
+            isSoftwareGl={isSoftwareGl}
+            modelUrl={modelUrl}
+            playMode={playMode}
+            activeMidisRef={activeMidisRef}
+            keyVersionRef={keyVersionRef}
+            onKeyDownNote={onKeyDownNote}
+            onKeyUpNote={onKeyUpNote}
+          />
+          <ReadySignal onReady={onModelReady} invalidateRef={invalidateRef} />
         </Suspense>
         <CameraRig
           activePreset={activePreset}
