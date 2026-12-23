@@ -22,11 +22,13 @@ interface ActiveVoice {
   source: AudioBufferSourceNode;
   gain: GainNode;
   startedAt: number;
+  releaseAt?: number;
   releasing: boolean;
   cleanupTimer: number | null;
 }
 
 const MAX_POLYPHONY = 24;
+const MAX_SCHEDULED_VOICES = 32;
 
 /**
  * Generate a short, subtle dark-concert-hall impulse response procedurally so the
@@ -67,6 +69,7 @@ export class PianoAudioEngine {
   private readonly buffers = new Map<string, AudioBuffer>();
   private readonly loadedIds = new Set<string>();
   private readonly activeVoices = new Map<number, ActiveVoice>();
+  private readonly scheduledVoices = new Set<ActiveVoice>();
   private readonly listeners = new Set<(snap: AudioEngineSnapshot) => void>();
 
   private loadPromise: Promise<void> | null = null;
@@ -173,6 +176,14 @@ export class PianoAudioEngine {
       const target = volumeToGain(volume, muted);
       this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.015);
     }
+  }
+
+  getCurrentTime(): number | null {
+    return this.ctx ? this.ctx.currentTime : null;
+  }
+
+  getContextState(): AudioContextState | null {
+    return this.ctx ? this.ctx.state : null;
   }
 
   setBaseUrl(url: string): void {
@@ -419,6 +430,206 @@ export class PianoAudioEngine {
     return true;
   }
 
+  /**
+   * Schedule a note on the Web Audio hardware timeline using the exact same sample zones,
+   * stereo field, register balance, hall reverb, and master volume chain as manual playing.
+   */
+  scheduleNote(
+    midi: number,
+    velocity: number,
+    startTime: number,
+    duration: number
+  ): boolean {
+    if (this.disposed) {
+      return false;
+    }
+    const ctx = this.ensureContext();
+    if (!ctx || !this.compressor || !this.reverbSend) {
+      return false;
+    }
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+    if (this.loadedIds.size === 0) {
+      return false;
+    }
+
+    const zone = selectNearestSampleZone(midi, SAMPLE_ZONES, this.loadedIds);
+    if (!zone) {
+      return false;
+    }
+    const buffer = this.buffers.get(zone.id);
+    if (!buffer) {
+      return false;
+    }
+
+    const now = ctx.currentTime;
+    const safeStart = Math.max(now, startTime);
+    const safeDuration = Math.max(0.06, duration);
+    const releaseStart = safeStart + safeDuration;
+    const releaseSeconds = Math.min(computeReleaseSeconds(midi), 0.72);
+    const releaseEnd = releaseStart + releaseSeconds;
+
+    // Gracefully taper any earlier scheduled voice on the exact same pitch before the re-strike
+    this.scheduledVoices.forEach((existing) => {
+      if (existing.midi === midi && !existing.releasing && existing.startedAt < safeStart) {
+        const taperStart = Math.max(now, safeStart - 0.01);
+        const taperEnd = taperStart + 0.035;
+        try {
+          existing.gain.gain.cancelScheduledValues(taperStart);
+          existing.gain.gain.setValueAtTime(Math.max(0.0001, existing.gain.gain.value), taperStart);
+          existing.gain.gain.exponentialRampToValueAtTime(0.0001, taperEnd);
+          existing.source.stop(taperEnd + 0.02);
+        } catch {
+          // Older voice may already have finished or been stopped
+        }
+        existing.releasing = true;
+      }
+    });
+
+    // Keep scheduled voice count bounded to avoid excessive CPU load on rapid passages
+    if (this.scheduledVoices.size >= MAX_SCHEDULED_VOICES) {
+      let oldest: ActiveVoice | null = null;
+      this.scheduledVoices.forEach((v) => {
+        if (!oldest || v.startedAt < oldest.startedAt) {
+          oldest = v;
+        }
+      });
+      if (oldest) {
+        this.stopSingleScheduledVoice(oldest, now, 0.04);
+        this.scheduledVoices.delete(oldest);
+      }
+    }
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = semitoneToPlaybackRate(midi, zone.midi);
+
+    const noteGain = ctx.createGain();
+    const clampedVel = Math.max(0.15, Math.min(1, velocity));
+    const registerScale = 0.72 + ((midi - 21) / 87) * 0.18;
+    const peakGain = clampedVel * registerScale;
+
+    noteGain.gain.setValueAtTime(0.0001, safeStart);
+    noteGain.gain.exponentialRampToValueAtTime(peakGain, safeStart + 0.006);
+    noteGain.gain.setValueAtTime(peakGain, releaseStart);
+    noteGain.gain.exponentialRampToValueAtTime(0.0001, releaseEnd);
+
+    const panner =
+      typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+    if (panner) {
+      panner.pan.value = computeStereoPan(midi);
+      source.connect(noteGain);
+      noteGain.connect(panner);
+      panner.connect(this.compressor);
+      panner.connect(this.reverbSend);
+    } else {
+      source.connect(noteGain);
+      noteGain.connect(this.compressor);
+      noteGain.connect(this.reverbSend);
+    }
+
+    const voice: ActiveVoice = {
+      midi,
+      source,
+      gain: noteGain,
+      startedAt: safeStart,
+      releaseAt: releaseStart,
+      releasing: false,
+      cleanupTimer: null,
+    };
+
+    source.onended = () => {
+      this.scheduledVoices.delete(voice);
+      if (voice.cleanupTimer !== null) {
+        window.clearTimeout(voice.cleanupTimer);
+        voice.cleanupTimer = null;
+      }
+      try {
+        source.disconnect();
+        noteGain.disconnect();
+        panner?.disconnect();
+      } catch {
+        // Ignore already-disconnected nodes
+      }
+    };
+
+    this.scheduledVoices.add(voice);
+    try {
+      source.start(safeStart);
+      source.stop(releaseEnd + 0.04);
+    } catch {
+      this.scheduledVoices.delete(voice);
+      try {
+        source.disconnect();
+        noteGain.disconnect();
+        panner?.disconnect();
+      } catch {
+        // Ignore cleanup errors
+      }
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * Immediately cancel every queued/playing sequenced note so Pause, Stop, and
+   * switching pieces leave zero lingering tones or ghost notes.
+   */
+  stopScheduledVoices(): void {
+    if (!this.ctx) {
+      this.scheduledVoices.clear();
+      return;
+    }
+    const now = this.ctx.currentTime;
+    this.scheduledVoices.forEach((voice) => {
+      this.stopSingleScheduledVoice(voice, now, 0.035);
+    });
+    this.scheduledVoices.clear();
+  }
+
+  private stopSingleScheduledVoice(
+    voice: ActiveVoice,
+    now: number,
+    fadeSeconds: number
+  ): void {
+    if (voice.cleanupTimer !== null) {
+      window.clearTimeout(voice.cleanupTimer);
+      voice.cleanupTimer = null;
+    }
+    voice.releasing = true;
+
+    try {
+      if (voice.startedAt > now + 0.002) {
+        // Note has not begun sounding yet: cancel silently and stop immediately
+        voice.gain.gain.cancelScheduledValues(now);
+        voice.gain.gain.setValueAtTime(0.0001, now);
+        voice.source.stop(now);
+        return;
+      }
+      const endAt = now + fadeSeconds;
+      const gainParam = voice.gain.gain;
+      if (typeof gainParam.cancelAndHoldAtTime === 'function') {
+        gainParam.cancelAndHoldAtTime(now);
+      } else {
+        gainParam.cancelScheduledValues(now);
+        gainParam.setValueAtTime(Math.max(0.0001, gainParam.value), now);
+      }
+      gainParam.linearRampToValueAtTime(0.0001, endAt);
+      voice.source.stop(endAt + 0.02);
+    } catch {
+      // Source may have already finished naturally
+    }
+
+    voice.cleanupTimer = window.setTimeout(() => {
+      try {
+        voice.source.stop();
+      } catch {
+        // Already stopped
+      }
+    }, (fadeSeconds + 0.08) * 1000);
+  }
+
   stopNote(midi: number): void {
     const voice = this.activeVoices.get(midi);
     if (!voice || voice.releasing) {
@@ -428,11 +639,16 @@ export class PianoAudioEngine {
     this.activeVoices.delete(midi);
   }
 
-  releaseAll(): void {
+  releaseManualVoices(): void {
     this.activeVoices.forEach((voice) => {
       this.fadeAndStopVoice(voice, 0.25);
     });
     this.activeVoices.clear();
+  }
+
+  releaseAll(): void {
+    this.releaseManualVoices();
+    this.stopScheduledVoices();
   }
 
   private fadeAndStopVoice(voice: ActiveVoice, releaseSeconds: number): void {

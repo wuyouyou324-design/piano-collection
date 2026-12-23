@@ -9,6 +9,10 @@ import {
   PIANO_AUDIO_BASE_URL,
   shouldIgnoreKeyboardEvent,
 } from './audio/pianoSamples';
+import {
+  PianoSequencer,
+  type SequencerSnapshot,
+} from './audio/pianoSequencer';
 import { CanvasErrorBoundary } from './components/CanvasErrorBoundary';
 import { LoadingOverlay } from './components/LoadingOverlay';
 import { ShowcaseHUD } from './components/ShowcaseHUD';
@@ -32,6 +36,14 @@ const INITIAL_AUDIO_SNAPSHOT: AudioEngineSnapshot = {
   errorMessage: null,
 };
 
+const INITIAL_SEQUENCER_SNAPSHOT: SequencerSnapshot = {
+  status: 'idle',
+  pieceId: null,
+  currentTime: 0,
+  duration: 0,
+  errorMessage: null,
+};
+
 export default function App() {
   const [state, setState] = useState(createInitialShowcaseState);
   const [modelReady, setModelReady] = useState(false);
@@ -41,9 +53,11 @@ export default function App() {
   // Playable piano state
   const [playMode, setPlayMode] = useState(false);
   const [playPanelOpen, setPlayPanelOpen] = useState(false);
+  const [musicLibraryOpen, setMusicLibraryOpen] = useState(false);
   const [volume, setVolume] = useState(0.78);
   const [muted, setMuted] = useState(false);
   const [audioSnap, setAudioSnap] = useState<AudioEngineSnapshot>(INITIAL_AUDIO_SNAPSHOT);
+  const [playbackSnap, setPlaybackSnap] = useState<SequencerSnapshot>(INITIAL_SEQUENCER_SNAPSHOT);
   const [activeMidis, setActiveMidis] = useState<number[]>([]);
 
   // Mutable refs keep 3D key animations at 60Hz with zero unnecessary React re-renders
@@ -53,8 +67,12 @@ export default function App() {
   const keyVersionRef = useRef(0);
   const invalidateRef = useRef<(() => void) | null>(null);
   const audioEngineRef = useRef<PianoAudioEngine | null>(null);
+  const sequencerRef = useRef<PianoSequencer | null>(null);
   const playModeRef = useRef(playMode);
   playModeRef.current = playMode;
+  const autoPlayingRef = useRef(false);
+  autoPlayingRef.current =
+    playbackSnap.status === 'playing' || playbackSnap.status === 'loading';
 
   const isSoftwareGl = useMemo(() => detectSoftwareWebGL(), []);
 
@@ -75,15 +93,39 @@ export default function App() {
     return PIANO_AUDIO_BASE_URL;
   }, []);
 
-  // Initialize Web Audio sampler engine once and clean up on unmount
+  const syncActiveMidis = useCallback(() => {
+    keyVersionRef.current += 1;
+    setActiveMidis(Array.from(activeMidisRef.current));
+    invalidateRef.current?.();
+  }, []);
+
+  // Initialize Web Audio sampler engine & built-in sequencer once and clean up on unmount
   useEffect(() => {
     const engine = new PianoAudioEngine(audioBaseUrl);
     audioEngineRef.current = engine;
-    const unsubscribe = engine.subscribe((snap) => {
+    const unsubscribeAudio = engine.subscribe((snap) => {
       setAudioSnap(snap);
     });
+
+    const sequencer = new PianoSequencer(engine, (midis) => {
+      activeMidisRef.current.clear();
+      for (let i = 0; i < midis.length; i++) {
+        activeMidisRef.current.add(midis[i]);
+      }
+      keyVersionRef.current += 1;
+      setActiveMidis(midis);
+      invalidateRef.current?.();
+    });
+    sequencerRef.current = sequencer;
+    const unsubscribeSeq = sequencer.subscribe((snap) => {
+      setPlaybackSnap(snap);
+    });
+
     return () => {
-      unsubscribe();
+      unsubscribeSeq();
+      sequencer.dispose();
+      sequencerRef.current = null;
+      unsubscribeAudio();
       engine.dispose();
       audioEngineRef.current = null;
     };
@@ -94,14 +136,22 @@ export default function App() {
     audioEngineRef.current?.setVolume(volume, muted);
   }, [volume, muted]);
 
-  const syncActiveMidis = useCallback(() => {
-    keyVersionRef.current += 1;
-    setActiveMidis(Array.from(activeMidisRef.current));
-    invalidateRef.current?.();
-  }, []);
+  const releaseManualNotes = useCallback(() => {
+    pressedCodesRef.current.clear();
+    noteSourcesRef.current.clear();
+    if (!autoPlayingRef.current && activeMidisRef.current.size > 0) {
+      activeMidisRef.current.clear();
+      syncActiveMidis();
+    }
+    audioEngineRef.current?.releaseManualVoices();
+  }, [syncActiveMidis]);
 
   const triggerNoteDown = useCallback(
     (midi: number, sourceId: string, velocity = 0.86) => {
+      // Prevent manual key clicks or keyboard input from conflicting with built-in playback
+      if (autoPlayingRef.current) {
+        return;
+      }
       const engine = audioEngineRef.current;
       if (engine) {
         void engine.resume();
@@ -132,15 +182,18 @@ export default function App() {
       sources.delete(sourceId);
       if (sources.size === 0) {
         noteSourcesRef.current.delete(midi);
-        activeMidisRef.current.delete(midi);
-        audioEngineRef.current?.stopNote(midi);
-        syncActiveMidis();
+        if (!autoPlayingRef.current) {
+          activeMidisRef.current.delete(midi);
+          audioEngineRef.current?.stopNote(midi);
+          syncActiveMidis();
+        }
       }
     },
     [syncActiveMidis]
   );
 
   const releaseAllNotes = useCallback(() => {
+    sequencerRef.current?.stop();
     pressedCodesRef.current.clear();
     noteSourcesRef.current.clear();
     if (activeMidisRef.current.size > 0) {
@@ -189,6 +242,9 @@ export default function App() {
     setPlayMode((prev) => {
       const next = !prev;
       if (next) {
+        // Stop any built-in song so manual playing takes full control without conflict
+        sequencerRef.current?.stop();
+        setMusicLibraryOpen(false);
         setPlayPanelOpen(true);
         setState((s) => handleSelectPreset(s, 'keyboard'));
         const engine = audioEngineRef.current;
@@ -199,16 +255,17 @@ export default function App() {
           }
         }
       } else {
-        releaseAllNotes();
+        releaseManualNotes();
       }
       return next;
     });
-  }, [releaseAllNotes]);
+  }, [releaseManualNotes]);
 
   const onTogglePlayPanel = useCallback(() => {
     setPlayPanelOpen((prev) => {
       const next = !prev;
       if (next) {
+        setMusicLibraryOpen(false);
         const engine = audioEngineRef.current;
         if (engine && engine.getSnapshot().status === 'idle') {
           void engine.load();
@@ -216,6 +273,45 @@ export default function App() {
       }
       return next;
     });
+  }, []);
+
+  const onToggleMusicLibrary = useCallback(() => {
+    setMusicLibraryOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        setPlayPanelOpen(false);
+        const engine = audioEngineRef.current;
+        if (engine && engine.getSnapshot().status === 'idle') {
+          void engine.load();
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const onPlayPiece = useCallback(
+    (pieceId: string) => {
+      // Clear any manual held keys/mode cleanly before starting built-in performance
+      pressedCodesRef.current.clear();
+      noteSourcesRef.current.clear();
+      setPlayMode(false);
+      setState((prev) => {
+        if (prev.activePreset === 'hero' && prev.autoRotate) {
+          return handleSelectPreset(prev, 'keyboard');
+        }
+        return prev;
+      });
+      void sequencerRef.current?.play(pieceId);
+    },
+    []
+  );
+
+  const onPausePiece = useCallback(() => {
+    sequencerRef.current?.pause();
+  }, []);
+
+  const onStopPiece = useCallback(() => {
+    sequencerRef.current?.stop();
   }, []);
 
   const onVolumeChange = useCallback((nextVol: number) => {
@@ -261,7 +357,7 @@ export default function App() {
       }
 
       const binding = getBindingByCode(e.code);
-      if (playModeRef.current && binding) {
+      if (playModeRef.current && !autoPlayingRef.current && binding) {
         if (e.repeat || pressedCodesRef.current.has(e.code)) {
           return;
         }
@@ -292,7 +388,7 @@ export default function App() {
     };
 
     const onWindowBlur = () => {
-      releaseAllNotes();
+      releaseManualNotes();
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -303,16 +399,29 @@ export default function App() {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
     };
-  }, [onResetView, onToggleControls, triggerNoteDown, triggerNoteUp, releaseAllNotes]);
+  }, [onResetView, onToggleControls, triggerNoteDown, triggerNoteUp, releaseManualNotes]);
 
   useEffect(() => {
     document.body.dataset.modelReady = String(modelReady);
     document.body.dataset.controlsExpanded = String(state.controlsExpanded);
     document.body.dataset.playMode = String(playMode);
     document.body.dataset.playPanelOpen = String(playPanelOpen);
+    document.body.dataset.musicLibraryOpen = String(musicLibraryOpen);
+    document.body.dataset.playbackStatus = playbackSnap.status;
+    document.body.dataset.currentPieceId = playbackSnap.pieceId ?? '';
     document.body.dataset.audioStatus = audioSnap.status;
     document.body.dataset.activeKeyCount = String(activeMidis.length);
-  }, [modelReady, state.controlsExpanded, playMode, playPanelOpen, audioSnap.status, activeMidis.length]);
+  }, [
+    modelReady,
+    state.controlsExpanded,
+    playMode,
+    playPanelOpen,
+    musicLibraryOpen,
+    playbackSnap.status,
+    playbackSnap.pieceId,
+    audioSnap.status,
+    activeMidis.length,
+  ]);
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#09090b]">
@@ -368,6 +477,8 @@ export default function App() {
         controlsExpanded={state.controlsExpanded}
         playMode={playMode}
         playPanelOpen={playPanelOpen}
+        musicLibraryOpen={musicLibraryOpen}
+        playback={playbackSnap}
         audio={audioSnap}
         volume={volume}
         muted={muted}
@@ -378,6 +489,10 @@ export default function App() {
         onToggleControls={onToggleControls}
         onTogglePlayMode={onTogglePlayMode}
         onTogglePlayPanel={onTogglePlayPanel}
+        onToggleMusicLibrary={onToggleMusicLibrary}
+        onPlayPiece={onPlayPiece}
+        onPausePiece={onPausePiece}
+        onStopPiece={onStopPiece}
         onVolumeChange={onVolumeChange}
         onToggleMute={onToggleMute}
         onRetryAudio={onRetryAudio}

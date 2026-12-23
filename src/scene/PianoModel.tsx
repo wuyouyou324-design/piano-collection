@@ -38,7 +38,6 @@ export function PianoModel({
   // Track which MIDI note each active pointer pressed so dragging off a key still releases cleanly
   const pointerNotesRef = useRef(new Map<number, number>());
   const showcaseTapRef = useRef<{ pointerId: number; midi: number; x: number; y: number; timer: number } | null>(null);
-  const lastSeenVersionRef = useRef(-1);
   const playModeRef = useRef(playMode);
   playModeRef.current = playMode;
   const onKeyDownRef = useRef(onKeyDownNote);
@@ -307,8 +306,6 @@ export function PianoModel({
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.08);
     const active = activeMidisRef.current;
-    const versionChanged = keyVersionRef.current !== lastSeenVersionRef.current;
-    lastSeenVersionRef.current = keyVersionRef.current;
 
     let anyMoving = false;
     const pressLambda = 34; // crisp mechanical key strike response
@@ -345,7 +342,7 @@ export function PianoModel({
       }
     }
 
-    if (anyMoving || (isSoftwareGl && versionChanged)) {
+    if (anyMoving) {
       invalidate();
     }
   });

@@ -1,10 +1,12 @@
-import { ChevronDown, ChevronUp, Music, Pause, Play, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import { ChevronDown, ChevronUp, ListMusic, Music, Pause, Play, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import type { AudioEngineSnapshot } from '../audio/pianoAudioEngine';
+import type { SequencerSnapshot } from '../audio/pianoSequencer';
 import {
   CAMERA_PRESET_ORDER,
   CAMERA_PRESETS,
   type CameraPresetId,
 } from '../scene/pianoConfig';
+import { MusicLibraryPanel } from './MusicLibraryPanel';
 import { PlayControlsPanel } from './PlayControlsPanel';
 
 interface ShowcaseHUDProps {
@@ -13,6 +15,8 @@ interface ShowcaseHUDProps {
   controlsExpanded: boolean;
   playMode: boolean;
   playPanelOpen: boolean;
+  musicLibraryOpen: boolean;
+  playback: SequencerSnapshot;
   audio: AudioEngineSnapshot;
   volume: number;
   muted: boolean;
@@ -23,6 +27,10 @@ interface ShowcaseHUDProps {
   onToggleControls: () => void;
   onTogglePlayMode: () => void;
   onTogglePlayPanel: () => void;
+  onToggleMusicLibrary: () => void;
+  onPlayPiece: (pieceId: string) => void;
+  onPausePiece: () => void;
+  onStopPiece: () => void;
   onVolumeChange: (value: number) => void;
   onToggleMute: () => void;
   onRetryAudio: () => void;
@@ -39,6 +47,8 @@ export function ShowcaseHUD({
   controlsExpanded,
   playMode,
   playPanelOpen,
+  musicLibraryOpen,
+  playback,
   audio,
   volume,
   muted,
@@ -49,10 +59,15 @@ export function ShowcaseHUD({
   onToggleControls,
   onTogglePlayMode,
   onTogglePlayPanel,
+  onToggleMusicLibrary,
+  onPlayPiece,
+  onPausePiece,
+  onStopPiece,
   onVolumeChange,
   onToggleMute,
   onRetryAudio,
 }: ShowcaseHUDProps) {
+  const isAutoPlaying = playback.status === 'playing' || playback.status === 'loading';
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between">
       {/* Top-left editorial brand & model title */}
@@ -96,18 +111,33 @@ export function ShowcaseHUD({
             )}
           </button>
 
-          {/* Toggleable playing controls panel seamlessly stacked directly above the main control strip */}
+          {/* Toggleable Music Library or Playing Controls panel seamlessly stacked directly above the main control strip */}
           {controlsExpanded && (
-            <PlayControlsPanel
-              visible={playPanelOpen}
-              audio={audio}
-              volume={volume}
-              muted={muted}
-              activeMidis={activeMidis}
-              onVolumeChange={onVolumeChange}
-              onToggleMute={onToggleMute}
-              onRetryAudio={onRetryAudio}
-            />
+            <>
+              <MusicLibraryPanel
+                visible={musicLibraryOpen}
+                playback={playback}
+                audio={audio}
+                volume={volume}
+                muted={muted}
+                onPlayPiece={onPlayPiece}
+                onPausePiece={onPausePiece}
+                onStopPiece={onStopPiece}
+                onVolumeChange={onVolumeChange}
+                onToggleMute={onToggleMute}
+                onRetryAudio={onRetryAudio}
+              />
+              <PlayControlsPanel
+                visible={playPanelOpen}
+                audio={audio}
+                volume={volume}
+                muted={muted}
+                activeMidis={activeMidis}
+                onVolumeChange={onVolumeChange}
+                onToggleMute={onToggleMute}
+                onRetryAudio={onRetryAudio}
+              />
+            </>
           )}
 
           {/* Compact horizontal control strip (solid rgba, zero backdrop-filter) */}
@@ -129,6 +159,21 @@ export function ShowcaseHUD({
               >
                 <Music className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>{playMode ? '演奏模式中' : '演奏模式'}</span>
+              </button>
+
+              <button
+                type="button"
+                aria-expanded={musicLibraryOpen}
+                aria-label={musicLibraryOpen ? '收合內建樂曲' : '開啟內建樂曲'}
+                onClick={onToggleMusicLibrary}
+                className={`inline-flex min-h-[38px] whitespace-nowrap shrink-0 items-center gap-1.5 border px-3 text-xs font-medium tracking-[0.06em] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c8a96a] sm:min-h-[40px] sm:px-3.5 ${
+                  musicLibraryOpen || isAutoPlaying
+                    ? 'border-[#c8a96a]/70 bg-[#c8a96a]/18 text-[#f4efe6]'
+                    : 'border-white/12 bg-white/[0.02] text-[#d6cfc2] hover:border-[#c8a96a]/55 hover:text-[#f4efe6]'
+                }`}
+              >
+                <ListMusic className="h-3.5 w-3.5 text-[#c8a96a]" aria-hidden="true" />
+                <span>內建樂曲</span>
               </button>
 
               <button
@@ -216,9 +261,11 @@ export function ShowcaseHUD({
         {/* Quiet unobtrusive interaction guide on desktop */}
         {controlsExpanded && (
           <p className="mt-2.5 hidden text-[11px] tracking-[0.12em] text-[#9b958a]/85 sm:block">
-            {playMode
-              ? '點擊 3D 琴鍵或按 A–L / W E T Y U 演奏 · 空白處拖曳旋轉視角 · R 重置視角'
-              : '拖曳旋轉 · 滾輪縮放 · 點擊琴鍵試音 · R 重置視角 · H 隱藏控制列'}
+            {isAutoPlaying
+              ? '內建樂曲自動演奏中 · 可拖曳旋轉或切換視角 · 點擊 Stop 結束演奏'
+              : playMode
+                ? '點擊 3D 琴鍵或按 A–L / W E T Y U 演奏 · 空白處拖曳旋轉視角 · R 重置視角'
+                : '拖曳旋轉 · 滾輪縮放 · 點擊琴鍵試音 · R 重置視角 · H 隱藏控制列'}
           </p>
         )}
       </div>
