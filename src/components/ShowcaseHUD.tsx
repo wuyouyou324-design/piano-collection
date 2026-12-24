@@ -1,26 +1,41 @@
-import { ChevronDown, ChevronUp, ListMusic, Music, Pause, Play, RotateCcw, SlidersHorizontal } from 'lucide-react';
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronUp,
+  Info,
+  ListMusic,
+  Music,
+  Pause,
+  Play,
+  RotateCcw,
+  SlidersHorizontal,
+} from 'lucide-react';
 import type { AudioEngineSnapshot } from '../audio/pianoAudioEngine';
 import type { SequencerSnapshot } from '../audio/pianoSequencer';
+import type { PianoCatalogEntry } from '../data/pianos';
 import {
   CAMERA_PRESET_ORDER,
-  CAMERA_PRESETS,
   type CameraPresetId,
 } from '../scene/pianoConfig';
 import { MusicLibraryPanel } from './MusicLibraryPanel';
+import { PianoInfoPanel } from './PianoInfoPanel';
 import { PlayControlsPanel } from './PlayControlsPanel';
 
 interface ShowcaseHUDProps {
+  piano: PianoCatalogEntry;
   activePreset: CameraPresetId;
   autoRotate: boolean;
   controlsExpanded: boolean;
   playMode: boolean;
   playPanelOpen: boolean;
   musicLibraryOpen: boolean;
+  infoPanelOpen: boolean;
   playback: SequencerSnapshot;
   audio: AudioEngineSnapshot;
   volume: number;
   muted: boolean;
   activeMidis: number[];
+  onBackToGallery: () => void;
   onSelectPreset: (preset: CameraPresetId) => void;
   onToggleAutoRotate: () => void;
   onResetView: () => void;
@@ -28,6 +43,7 @@ interface ShowcaseHUDProps {
   onTogglePlayMode: () => void;
   onTogglePlayPanel: () => void;
   onToggleMusicLibrary: () => void;
+  onToggleInfoPanel: () => void;
   onPlayPiece: (pieceId: string) => void;
   onPausePiece: () => void;
   onStopPiece: () => void;
@@ -42,17 +58,20 @@ interface ShowcaseHUDProps {
  *  - Single collapsible bottom-center control dock using solid rgba surface (no backdrop-filter over WebGL)
  */
 export function ShowcaseHUD({
+  piano,
   activePreset,
   autoRotate,
   controlsExpanded,
   playMode,
   playPanelOpen,
   musicLibraryOpen,
+  infoPanelOpen,
   playback,
   audio,
   volume,
   muted,
   activeMidis,
+  onBackToGallery,
   onSelectPreset,
   onToggleAutoRotate,
   onResetView,
@@ -60,6 +79,7 @@ export function ShowcaseHUD({
   onTogglePlayMode,
   onTogglePlayPanel,
   onToggleMusicLibrary,
+  onToggleInfoPanel,
   onPlayPiece,
   onPausePiece,
   onStopPiece,
@@ -70,16 +90,26 @@ export function ShowcaseHUD({
   const isAutoPlaying = playback.status === 'playing' || playback.status === 'loading';
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between">
-      {/* Top-left editorial brand & model title */}
-      <header className="px-6 pt-6 sm:px-10 sm:pt-9">
-        <p className="text-[11px] font-medium tracking-[0.34em] text-[#c8a96a]">
+      {/* Top-left editorial navigation & active piano title */}
+      <header className="flex flex-col items-start px-5 pt-5 sm:px-10 sm:pt-8">
+        <button
+          type="button"
+          onClick={onBackToGallery}
+          aria-label="返回鋼琴收藏館首頁"
+          className="pointer-events-auto inline-flex min-h-[34px] items-center gap-1.5 border border-white/14 bg-[rgba(14,14,17,0.88)] px-3 text-[11px] font-medium tracking-[0.12em] text-[#d6cfc2] transition-colors hover:border-[#c8a96a]/60 hover:text-[#f4efe6] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c8a96a]"
+        >
+          <ArrowLeft className="h-3.5 w-3.5 text-[#c8a96a]" aria-hidden="true" />
+          <span>返回收藏館</span>
+        </button>
+
+        <p className="mt-4 text-[11px] font-medium tracking-[0.34em] text-[#c8a96a]">
           PIANO COLLECTION
         </p>
         <h1 className="mt-1.5 font-[family-name:var(--font-display)] text-[clamp(1.75rem,3.4vw,2.75rem)] font-normal leading-[1.08] tracking-[0.02em] text-[#f4efe6] [text-wrap:balance]">
-          Steinway &amp; Sons Model D
+          {piano.fullName}
         </h1>
         <p className="mt-1.5 hidden text-xs tracking-[0.06em] text-[#9b958a] sm:block">
-          Concert Grand · 274 cm · Ebony High Polish
+          {piano.subtitle}
         </p>
       </header>
 
@@ -111,9 +141,14 @@ export function ShowcaseHUD({
             )}
           </button>
 
-          {/* Toggleable Music Library or Playing Controls panel seamlessly stacked directly above the main control strip */}
+          {/* Toggleable Info, Music Library, or Playing Controls panel seamlessly stacked directly above the main control strip */}
           {controlsExpanded && (
             <>
+              <PianoInfoPanel
+                visible={infoPanelOpen}
+                piano={piano}
+                onClose={onToggleInfoPanel}
+              />
               <MusicLibraryPanel
                 visible={musicLibraryOpen}
                 playback={playback}
@@ -189,6 +224,20 @@ export function ShowcaseHUD({
               >
                 <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
+
+              <button
+                type="button"
+                aria-expanded={infoPanelOpen}
+                aria-label={infoPanelOpen ? '收合型號資訊' : '查看型號資訊'}
+                onClick={onToggleInfoPanel}
+                className={`inline-flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center border px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#c8a96a] sm:min-h-[40px] sm:min-w-[40px] ${
+                  infoPanelOpen
+                    ? 'border-[#c8a96a]/55 bg-[#c8a96a]/14 text-[#dfc287]'
+                    : 'border-white/10 text-[#9b958a] hover:bg-white/[0.04] hover:text-[#f4efe6]'
+                }`}
+              >
+                <Info className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
             </div>
 
             <div
@@ -199,7 +248,7 @@ export function ShowcaseHUD({
             {/* Camera view buttons */}
             <div className="flex items-center gap-0.5 sm:gap-1">
               {CAMERA_PRESET_ORDER.map((presetId) => {
-                const preset = CAMERA_PRESETS[presetId];
+                const preset = piano.cameraPresets[presetId];
                 const active = activePreset === presetId;
                 return (
                   <button

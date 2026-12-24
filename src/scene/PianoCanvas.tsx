@@ -1,13 +1,22 @@
 import { type MutableRefObject, Suspense, useCallback, useEffect, useState } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { CAMERA_PRESETS, type CameraPresetId, PIANO_MODEL_URL } from './pianoConfig';
+import {
+  CAMERA_PRESETS,
+  type CameraPreset,
+  type CameraPresetId,
+  PIANO_MODEL_URL,
+} from './pianoConfig';
+import type { PianoLightingConfig } from '../data/pianos';
 import { PianoModel } from './PianoModel';
 import { StudioEnvironment } from './StudioEnvironment';
 import { CameraRig } from './CameraRig';
 
 interface PianoCanvasProps {
+  pianoId?: string;
   activePreset: CameraPresetId;
+  cameraPresets?: Record<CameraPresetId, CameraPreset>;
+  lighting?: PianoLightingConfig;
   transitionNonce: number;
   autoRotate: boolean;
   isSoftwareGl: boolean;
@@ -48,7 +57,10 @@ function ReadySignal({
  * never recreate the WebGL context.
  */
 export function PianoCanvas({
+  pianoId = 'steinway-model-d',
   activePreset,
+  cameraPresets = CAMERA_PRESETS,
+  lighting,
   transitionNonce,
   autoRotate,
   isSoftwareGl,
@@ -89,7 +101,7 @@ export function PianoCanvas({
     };
   }, [canvasEl, onContextLost]);
 
-  const hero = CAMERA_PRESETS.hero;
+  const hero = cameraPresets.hero;
 
   return (
     <div
@@ -114,9 +126,10 @@ export function PianoCanvas({
         }}
         onCreated={handleCreated}
       >
-        <StudioEnvironment isSoftwareGl={isSoftwareGl} />
+        <StudioEnvironment isSoftwareGl={isSoftwareGl} lighting={lighting} />
         <Suspense fallback={null}>
           <PianoModel
+            pianoId={pianoId}
             isSoftwareGl={isSoftwareGl}
             modelUrl={modelUrl}
             playMode={playMode}
@@ -129,6 +142,7 @@ export function PianoCanvas({
         </Suspense>
         <CameraRig
           activePreset={activePreset}
+          cameraPresets={cameraPresets}
           transitionNonce={transitionNonce}
           autoRotate={autoRotate}
           isSoftwareGl={isSoftwareGl}
@@ -138,3 +152,5 @@ export function PianoCanvas({
     </div>
   );
 }
+
+export default PianoCanvas;

@@ -3,9 +3,20 @@ import { useThree } from '@react-three/fiber';
 import { ContactShadows } from '@react-three/drei';
 import * as THREE from 'three';
 
+import type { PianoLightingConfig } from '../data/pianos';
+
 interface StudioEnvironmentProps {
   isSoftwareGl: boolean;
+  lighting?: PianoLightingConfig;
 }
+
+const DEFAULT_LIGHTING: PianoLightingConfig = {
+  keyLightColor: '#ffefd4',
+  rimLightColor: '#ebd09c',
+  fillLightColor: '#8ba6ce',
+  spotLightColor: '#ffebd0',
+  floorRingColor: '#c8a96a',
+};
 
 /**
  * Generates a deep obsidian showroom floor texture with a restrained warm center pool
@@ -126,7 +137,10 @@ function buildShowroomEnvMap(renderer: THREE.WebGLRenderer): THREE.Texture {
   return rt.texture;
 }
 
-export function StudioEnvironment({ isSoftwareGl }: StudioEnvironmentProps) {
+export function StudioEnvironment({
+  isSoftwareGl,
+  lighting = DEFAULT_LIGHTING,
+}: StudioEnvironmentProps) {
   const { gl, scene } = useThree();
 
   const floorTex = useMemo(
@@ -165,7 +179,7 @@ export function StudioEnvironment({ isSoftwareGl }: StudioEnvironmentProps) {
       <directionalLight
         position={[4.6, 5.8, 4.2]}
         intensity={2.45}
-        color="#ffefd4"
+        color={lighting.keyLightColor}
         castShadow={!isSoftwareGl}
         shadow-mapSize={[1024, 1024]}
         shadow-camera-near={1}
@@ -179,10 +193,10 @@ export function StudioEnvironment({ isSoftwareGl }: StudioEnvironmentProps) {
       />
 
       {/* Champagne-gold rim backlight lifted slightly to outline the lid & curve without floor glare */}
-      <directionalLight position={[-4.2, 5.4, -4.6]} intensity={1.18} color="#ebd09c" />
+      <directionalLight position={[-4.2, 5.4, -4.6]} intensity={1.18} color={lighting.rimLightColor} />
 
       {/* Soft cool fill on keyboard bass side */}
-      <directionalLight position={[-5.2, 2.6, 3.0]} intensity={0.46} color="#8ba6ce" />
+      <directionalLight position={[-5.2, 2.6, 3.0]} intensity={0.46} color={lighting.fillLightColor} />
 
       {/* Focused gallery pool illuminating the 88 keys & gold cast-iron harp */}
       <spotLight
@@ -192,7 +206,7 @@ export function StudioEnvironment({ isSoftwareGl }: StudioEnvironmentProps) {
         intensity={11}
         distance={9}
         decay={2}
-        color="#ffebd0"
+        color={lighting.spotLightColor}
       />
 
       {/* Velvet matte obsidian gallery stage fading invisibly into darkness */}
@@ -218,7 +232,7 @@ export function StudioEnvironment({ isSoftwareGl }: StudioEnvironmentProps) {
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.003, 0.14]} name="gold-floor-ring">
         <ringGeometry args={[2.46, 2.478, 128]} />
         <meshStandardMaterial
-          color="#c8a96a"
+          color={lighting.floorRingColor}
           metalness={0.92}
           roughness={0.28}
           polygonOffset

@@ -7,6 +7,7 @@ import { buildInteractiveKeys, pickNearestKeyByLocalXZ } from './keyboardBuilder
 
 interface PianoModelProps {
   isSoftwareGl: boolean;
+  pianoId?: string;
   modelUrl?: string;
   playMode: boolean;
   activeMidisRef: MutableRefObject<Set<number>>;
@@ -20,15 +21,16 @@ const BLACK_ACTIVE_EMISSIVE = new THREE.Color('#3d2c15');
 const _localHitPoint = new THREE.Vector3();
 
 /**
- * Loads the Blender-authored Steinway & Sons Model D GLB, tunes PBR clearcoat/metallic
- * response, and splits the 88 keys into individually playable, rear-pivoted meshes.
+ * Loads a Blender-authored concert grand GLB, tunes PBR clearcoat/matte/metallic
+ * response for both Steinway & Sons Model D and Yamaha CFX, and splits the 88 keys
+ * into individually playable, rear-pivoted meshes.
  */
 export function PianoModel({
   isSoftwareGl,
+  pianoId = 'steinway-model-d',
   modelUrl = PIANO_MODEL_URL,
   playMode,
   activeMidisRef,
-  keyVersionRef,
   onKeyDownNote,
   onKeyUpNote,
 }: PianoModelProps) {
@@ -72,7 +74,8 @@ export function PianoModel({
       const matName = cloned.name || '';
 
       if (matName.includes('Ebony_Gloss')) {
-        // Deep jet-black high-polish Steinway polyester lacquer with crisp studio ribbons
+        // Dispose unused standard clone before substituting physical lacquer material
+        cloned.dispose();
         const phys = new THREE.MeshPhysicalMaterial({
           name: matName,
           color: new THREE.Color('#040406'),
@@ -87,7 +90,19 @@ export function PianoModel({
         return;
       }
 
-      if (matName.includes('Brass')) {
+      if (matName.includes('Ebony_MatteLid')) {
+        // Authentic Yamaha CFX anti-glare matte inner lid underside & prop stick (no clearcoat)
+        cloned.color = new THREE.Color('#161618');
+        cloned.metalness = 0.0;
+        cloned.roughness = 0.74;
+        cloned.envMapIntensity = 0.22;
+      } else if (matName.includes('Brass_Bronze')) {
+        // Warm bronze-gold Yamaha rim & fallboard lettering
+        cloned.color = new THREE.Color('#c6924a');
+        cloned.metalness = 0.94;
+        cloned.roughness = 0.24;
+        cloned.envMapIntensity = 1.18;
+      } else if (matName.includes('Brass')) {
         cloned.color = new THREE.Color('#d4a84f');
         cloned.metalness = 0.96;
         cloned.roughness = 0.19;
@@ -105,6 +120,10 @@ export function PianoModel({
         cloned.metalness = 0.92;
         cloned.roughness = 0.28;
         cloned.envMapIntensity = 1.05;
+      } else if (matName.includes('TuningPins_Nickel')) {
+        cloned.metalness = 0.95;
+        cloned.roughness = 0.24;
+        cloned.envMapIntensity = 1.05;
       } else if (matName.includes('Soundboard_Spruce')) {
         cloned.roughness = 0.48;
         cloned.metalness = 0.0;
@@ -114,10 +133,20 @@ export function PianoModel({
         cloned.roughness = 0.24;
         cloned.metalness = 0.0;
         cloned.envMapIntensity = 0.48;
+      } else if (matName.includes('Hammer_Felt')) {
+        cloned.color = new THREE.Color('#efeae0');
+        cloned.roughness = 0.94;
+        cloned.metalness = 0.0;
+        cloned.envMapIntensity = 0.24;
       } else if (matName.includes('Felt_Crimson')) {
         cloned.roughness = 0.96;
         cloned.metalness = 0.0;
         cloned.envMapIntensity = 0.22;
+      } else if (matName.includes('Iron_Matte')) {
+        cloned.color = new THREE.Color('#1a1a1d');
+        cloned.metalness = 0.48;
+        cloned.roughness = 0.62;
+        cloned.envMapIntensity = 0.35;
       } else if (matName.includes('Ebony_Satin')) {
         cloned.color = new THREE.Color('#141315');
         cloned.roughness = 0.56;
@@ -408,7 +437,7 @@ export function PianoModel({
   return (
     <primitive
       object={clonedScene}
-      name="steinway-model-d-root"
+      name={`${pianoId}-root`}
       onPointerDown={handlePointerDown}
       onPointerUp={handlePointerUp}
       onPointerOver={handlePointerOver}
@@ -416,6 +445,3 @@ export function PianoModel({
     />
   );
 }
-
-useGLTF.preload(PIANO_MODEL_URL);
-

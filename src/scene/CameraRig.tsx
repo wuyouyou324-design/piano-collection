@@ -6,12 +6,14 @@ import * as THREE from 'three';
 import {
   CAMERA_LIMITS,
   CAMERA_PRESETS,
+  type CameraPreset,
   type CameraPresetId,
   vec3Distance,
 } from './pianoConfig';
 
 interface CameraRigProps {
   activePreset: CameraPresetId;
+  cameraPresets?: Record<CameraPresetId, CameraPreset>;
   transitionNonce: number;
   autoRotate: boolean;
   isSoftwareGl: boolean;
@@ -36,6 +38,7 @@ function getResponsiveFov(baseFov: number, width: number, height: number): numbe
  */
 export function CameraRig({
   activePreset,
+  cameraPresets = CAMERA_PRESETS,
   transitionNonce,
   autoRotate,
   isSoftwareGl,
@@ -53,13 +56,13 @@ export function CameraRig({
     if (!(camera instanceof THREE.PerspectiveCamera) || isTransitioningRef.current) {
       return;
     }
-    const targetFov = getResponsiveFov(CAMERA_PRESETS[activePreset].fov, size.width, size.height);
+    const targetFov = getResponsiveFov(cameraPresets[activePreset].fov, size.width, size.height);
     if (Math.abs(camera.fov - targetFov) > 0.25) {
       camera.fov = targetFov;
       camera.updateProjectionMatrix();
       invalidate();
     }
-  }, [size.width, size.height, activePreset, camera, invalidate]);
+  }, [size.width, size.height, activePreset, cameraPresets, camera, invalidate]);
 
   // Trigger smooth damped transition when Reset View or a preset button is pressed
   useEffect(() => {
@@ -67,7 +70,7 @@ export function CameraRig({
       return;
     }
     lastNonceRef.current = transitionNonce;
-    const preset = CAMERA_PRESETS[activePreset];
+    const preset = cameraPresets[activePreset];
     const responsiveFov = getResponsiveFov(preset.fov, size.width, size.height);
     if (isSoftwareGl && controlsRef.current) {
       // Snap cleanly on demand-rendered software WebGL and redraw once
@@ -84,7 +87,7 @@ export function CameraRig({
     }
     isTransitioningRef.current = true;
     invalidate();
-  }, [activePreset, transitionNonce, camera, size.width, size.height, isSoftwareGl, invalidate]);
+  }, [activePreset, cameraPresets, transitionNonce, camera, size.width, size.height, isSoftwareGl, invalidate]);
 
   // Listen for immediate user interaction to cancel auto-rotate and any scripted camera glide
   useEffect(() => {
@@ -117,7 +120,7 @@ export function CameraRig({
     const dt = Math.min(delta, 0.1);
 
     if (isTransitioningRef.current) {
-      const preset = CAMERA_PRESETS[activePreset];
+      const preset = cameraPresets[activePreset];
       const responsiveFov = getResponsiveFov(preset.fov, size.width, size.height);
       _targetPos.set(...preset.position);
       _targetLook.set(...preset.target);
@@ -160,7 +163,7 @@ export function CameraRig({
     <OrbitControls
       ref={controlsRef}
       makeDefault
-      target={CAMERA_PRESETS.hero.target}
+      target={cameraPresets.hero.target}
       enableDamping={!isSoftwareGl}
       dampingFactor={CAMERA_LIMITS.dampingFactor}
       enablePan={false}

@@ -2,9 +2,13 @@ import { useProgress } from '@react-three/drei';
 
 interface LoadingOverlayProps {
   visible: boolean;
+  title?: string;
 }
 
-export function LoadingOverlay({ visible }: LoadingOverlayProps) {
+export function LoadingOverlay({
+  visible,
+  title = 'Concert Grand Piano',
+}: LoadingOverlayProps) {
   const { progress } = useProgress();
   const clamped = Math.max(8, Math.min(100, Math.round(progress)));
 
@@ -18,7 +22,7 @@ export function LoadingOverlay({ visible }: LoadingOverlayProps) {
     >
       <p className="text-xs tracking-[0.34em] text-[#c8a96a]">PIANO COLLECTION</p>
       <h2 className="mt-2.5 text-center font-[family-name:var(--font-display)] text-3xl font-normal tracking-wide text-[#f4efe6] sm:text-4xl">
-        Steinway &amp; Sons Model D
+        {title}
       </h2>
 
       <div className="mt-8 h-px w-56 overflow-hidden bg-white/10">
