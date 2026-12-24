@@ -380,8 +380,8 @@ export class PianoAudioEngine {
 
     const noteGain = ctx.createGain();
     const clampedVel = Math.max(0.15, Math.min(1, velocity));
-    // Soft register balance: treble slightly clearer, bass full without overwhelming
-    const registerScale = 0.72 + ((midi - 21) / 87) * 0.18;
+    // Soft register balance: treble slightly clearer, sub-bass/bass full without overwhelming
+    const registerScale = Math.max(0.68, 0.72 + ((midi - 21) / 87) * 0.18);
     noteGain.gain.setValueAtTime(0.0001, now);
     noteGain.gain.exponentialRampToValueAtTime(clampedVel * registerScale, now + 0.006);
 
@@ -507,7 +507,7 @@ export class PianoAudioEngine {
 
     const noteGain = ctx.createGain();
     const clampedVel = Math.max(0.15, Math.min(1, velocity));
-    const registerScale = 0.72 + ((midi - 21) / 87) * 0.18;
+    const registerScale = Math.max(0.68, 0.72 + ((midi - 21) / 87) * 0.18);
     const peakGain = clampedVel * registerScale;
 
     noteGain.gain.setValueAtTime(0.0001, safeStart);

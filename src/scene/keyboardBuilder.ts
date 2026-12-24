@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import { buildAllPianoKeysMeta, type PianoKeyMeta } from '../audio/pianoSamples';
+import {
+  buildAllPianoKeysMeta,
+  buildExtraBassKeysMeta,
+  type PianoKeyMeta,
+} from '../audio/pianoSamples';
 
 export interface InteractiveKeyEntry {
   meta: PianoKeyMeta;
@@ -233,6 +237,7 @@ export function buildInteractiveKeys(root: THREE.Object3D): {
   const disposableMaterials: THREE.Material[] = [];
 
   const { whites, blacks } = buildAllPianoKeysMeta();
+  const { naturals: extraBassNaturals, sharps: extraBassSharps } = buildExtraBassKeysMeta();
 
   let keyboardParent: THREE.Object3D | null = null;
   const combinedBox = new THREE.Box3();
@@ -295,7 +300,12 @@ export function buildInteractiveKeys(root: THREE.Object3D): {
       mesh.name = `Key_${meta.noteName}`;
       mesh.castShadow = sourceObj.castShadow;
       mesh.receiveShadow = sourceObj.receiveShadow;
-      mesh.userData = { midi: meta.midi, noteName: meta.noteName, isBlack: meta.isBlack };
+      mesh.userData = {
+        midi: meta.midi,
+        noteName: meta.noteName,
+        isBlack: meta.isBlack,
+        isExtraBass: Boolean(meta.isExtraBass),
+      };
 
       const pivot = new THREE.Group();
       pivot.name = `KeyPivot_${meta.noteName}`;
@@ -325,6 +335,8 @@ export function buildInteractiveKeys(root: THREE.Object3D): {
     sourceObj.parent.remove(sourceObj);
   };
 
+  processGroup('Keys_BassNatural_5', extraBassNaturals, WHITE_DIP_RAD);
+  processGroup('Keys_BassSharp_4', extraBassSharps, BLACK_DIP_RAD);
   processGroup('Keys_White_52', whites, WHITE_DIP_RAD);
   processGroup('Keys_Black_36', blacks, BLACK_DIP_RAD);
 

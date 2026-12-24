@@ -329,7 +329,17 @@ def make_pbr_mat(name, base_color, metallic=0.0, roughness=0.5, clearcoat=0.0, c
     return mat
 
 
-def link_obj(obj, parent=None, mat=None, smooth=True):
+def apply_crisp_normals(obj, split_angle_deg=26.0):
+    """Split vertex normals across sharp/beveled edges so flat lacquer panels stay optically flat while curves stay smooth."""
+    if obj.type != "MESH" or not obj.data.polygons:
+        return
+    mod = obj.modifiers.new(name="EdgeSplit_Crisp", type='EDGE_SPLIT')
+    mod.use_edge_angle = True
+    mod.split_angle = math.radians(split_angle_deg)
+    mod.use_edge_sharp = False
+
+
+def link_obj(obj, parent=None, mat=None, smooth=True, crisp_edges=False, split_angle_deg=26.0):
     bpy.context.collection.objects.link(obj)
     if parent is not None:
         obj.parent = parent
@@ -338,9 +348,11 @@ def link_obj(obj, parent=None, mat=None, smooth=True):
             obj.data.materials.append(mat)
         else:
             obj.data.materials[0] = mat
-    if smooth and obj.type == "MESH":
+    if obj.type == "MESH":
         for p in obj.data.polygons:
-            p.use_smooth = True
+            p.use_smooth = bool(smooth)
+        if smooth and crisp_edges:
+            apply_crisp_normals(obj, split_angle_deg)
     return obj
 
 
@@ -384,15 +396,15 @@ def build_extruded_ring(name, outer_pts, inner_pts, z_bot, z_top, bevel_w=0.006,
 
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     if bevel_w > 0:
-        sharp_edges = [e for e in bm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > 0.6]
+        sharp_edges = [e for e in bm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > 0.55]
         if sharp_edges:
-            bmesh.ops.bevel(bm, geom=sharp_edges, offset=bevel_w, segments=2, affect='EDGES', clamp_overlap=True)
+            bmesh.ops.bevel(bm, geom=sharp_edges, offset=bevel_w, segments=1, affect='EDGES', clamp_overlap=True)
     bm.to_mesh(mesh)
     bm.free()
     set_box_uvs(mesh, 0.8)
 
     obj = bpy.data.objects.new(name, mesh)
-    return link_obj(obj, parent=parent, mat=mat, smooth=True)
+    return link_obj(obj, parent=parent, mat=mat, smooth=True, crisp_edges=True, split_angle_deg=26.0)
 
 
 def build_extruded_plate(name, poly_pts, z_bot, z_top, bevel_w=0.005, holes=None, mat=None, parent=None, smooth=True):
@@ -403,7 +415,7 @@ def build_extruded_plate(name, poly_pts, z_bot, z_top, bevel_w=0.005, holes=None
     curve.fill_mode = 'BOTH'
     curve.extrude = (z_top - z_bot) * 0.5
     curve.bevel_depth = bevel_w
-    curve.bevel_resolution = 2 if bevel_w > 0 else 0
+    curve.bevel_resolution = 1 if bevel_w > 0 else 0
     curve.resolution_u = 8
 
     spline = curve.splines.new('POLY')
@@ -440,22 +452,22 @@ def build_extruded_plate(name, poly_pts, z_bot, z_top, bevel_w=0.005, holes=None
 
     set_box_uvs(mesh, 0.65)
     obj = bpy.data.objects.new(name, mesh)
-    return link_obj(obj, parent=parent, mat=mat, smooth=smooth)
+    return link_obj(obj, parent=parent, mat=mat, smooth=smooth, crisp_edges=smooth, split_angle_deg=26.0)
 
 
-def add_box(name, center, size, mat, parent=None, rot=(0, 0, 0), bevel_w=0.002):
+def add_box(name, center, size, mat, parent=None, rot=(0, 0, 0), bevel_w=0.0016):
     mesh = bpy.data.meshes.new(name)
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Diagonal((size[0], size[1], size[2], 1.0)))
     if bevel_w > 0:
-        bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel_w, segments=2, affect='EDGES', clamp_overlap=True)
+        bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel_w, segments=1, affect='EDGES', clamp_overlap=True)
     bm.to_mesh(mesh)
     bm.free()
     set_box_uvs(mesh, 1.0)
     obj = bpy.data.objects.new(name, mesh)
     obj.location = center
     obj.rotation_euler = rot
-    return link_obj(obj, parent=parent, mat=mat, smooth=True)
+    return link_obj(obj, parent=parent, mat=mat, smooth=False)
 
 
 def add_cylinder(name, p0, p1, r0, r1=None, segs=16, mat=None, parent=None):
@@ -479,7 +491,7 @@ def add_cylinder(name, p0, p1, r0, r1=None, segs=16, mat=None, parent=None):
     obj.location = (v0 + v1) * 0.5
     obj.rotation_mode = 'QUATERNION'
     obj.rotation_quaternion = Vector((0, 0, 1)).rotation_difference(diff.normalized())
-    return link_obj(obj, parent=parent, mat=mat, smooth=True)
+    return link_obj(obj, parent=parent, mat=mat, smooth=True, crisp_edges=(segs >= 16), split_angle_deg=38.0)
 
 
 def add_3d_text(name, body, font_path, size, extrude, location, rotation, mat, parent=None, space_char=1.08):
@@ -519,9 +531,9 @@ def build_leg_with_caster(name, x, y, mat_ebony, mat_brass, mat_dark_iron, paren
     link_obj(leg_group, parent=parent)
 
     # Top mounting pocket block flush under rim bottom (Z_RIM_BOT = 0.615)
-    add_box(name + "_mount", (0, 0, Z_RIM_BOT - 0.032), (0.146, 0.146, 0.064), mat_ebony, parent=leg_group, bevel_w=0.006)
+    add_box(name + "_mount", (0, 0, Z_RIM_BOT - 0.032), (0.146, 0.146, 0.064), mat_ebony, parent=leg_group, bevel_w=0.0025)
     # Subtle brass trim collar right under mounting block
-    add_box(name + "_top_trim", (0, 0, Z_RIM_BOT - 0.068), (0.130, 0.130, 0.010), mat_brass, parent=leg_group, bevel_w=0.002)
+    add_box(name + "_top_trim", (0, 0, Z_RIM_BOT - 0.068), (0.130, 0.130, 0.010), mat_brass, parent=leg_group, bevel_w=0.0014)
 
     # Sculpted tapered octagonal spade shaft (Z = 0.180 to 0.545)
     mesh = bpy.data.meshes.new(name + "_shaft")
@@ -584,8 +596,8 @@ def build_lyre_and_pedals(mat_ebony, mat_brass, mat_felt_red, parent):
     link_obj(lyre, parent=parent)
 
     # Top mounting block bolted beneath keybed
-    add_box("Lyre_TopBlock", (0, 0, Z_RIM_BOT - 0.030), (0.310, 0.115, 0.060), mat_ebony, parent=lyre, bevel_w=0.005)
-    add_box("Lyre_TopBrass", (0, 0, Z_RIM_BOT - 0.062), (0.296, 0.102, 0.008), mat_brass, parent=lyre, bevel_w=0.002)
+    add_box("Lyre_TopBlock", (0, 0, Z_RIM_BOT - 0.030), (0.310, 0.115, 0.060), mat_ebony, parent=lyre, bevel_w=0.0022)
+    add_box("Lyre_TopBrass", (0, 0, Z_RIM_BOT - 0.062), (0.296, 0.102, 0.008), mat_brass, parent=lyre, bevel_w=0.0012)
 
     # Twin tapered ebonized pillars
     for side in (-1, 1):
@@ -595,7 +607,7 @@ def build_lyre_and_pedals(mat_ebony, mat_brass, mat_felt_red, parent):
         add_cylinder(f"Lyre_CollarBot_{side}", (px, 0, 0.126), (px, 0, 0.146), 0.021, 0.020, segs=16, mat=mat_brass, parent=lyre)
 
     # Bottom pedal box housing + subtle felt foot buffer flush to floor
-    add_box("Lyre_PedalBox", (0, 0, 0.088), (0.298, 0.108, 0.088), mat_ebony, parent=lyre, bevel_w=0.006)
+    add_box("Lyre_PedalBox", (0, 0, 0.088), (0.298, 0.108, 0.088), mat_ebony, parent=lyre, bevel_w=0.0022)
     add_box("Lyre_PedalBoxTrim", (0, -0.055, 0.088), (0.240, 0.006, 0.056), mat_brass, parent=lyre, bevel_w=0.001)
     # Center support foot touching floor
     add_cylinder("Lyre_FloorFoot", (0, 0.01, 0.002), (0, 0.01, 0.044), 0.026, 0.022, segs=16, mat=mat_ebony, parent=lyre)
@@ -628,25 +640,24 @@ def build_keyboard_88(mat_ivory, mat_ebony_satin, mat_ebony_gloss, mat_felt_red,
     kb_group = bpy.data.objects.new("Keyboard_88", None)
     link_obj(kb_group, parent=parent)
 
-    # Keybed base & keyslip
-    add_box("Keybed_Slab", (0, -1.075, 0.652), (1.500, 0.340, 0.068), mat_ebony_gloss, parent=kb_group, bevel_w=0.006)
-    add_box("Keybed_FrontSlip", (0, -1.228, 0.700), (1.260, 0.022, 0.032), mat_ebony_gloss, parent=kb_group, bevel_w=0.003)
+    # Keybed base & keyslip (crisp architectural planes with precision lacquer bevels)
+    add_box("Keybed_Slab", (0, -1.075, 0.652), (1.500, 0.340, 0.068), mat_ebony_gloss, parent=kb_group, bevel_w=0.0020)
+    add_box("Keybed_FrontSlip", (0, -1.228, 0.700), (1.260, 0.022, 0.032), mat_ebony_gloss, parent=kb_group, bevel_w=0.0014)
     # Tiny brass keyhole escutcheon centered on keyslip
     add_cylinder("Keybed_LockPlate", (0, -1.240, 0.702), (0, -1.236, 0.702), 0.0085, 0.0085, segs=20, mat=mat_brass, parent=kb_group)
 
-    # Sleek sculpted Steinway cheek blocks flanking keyboard flush with outer rim
+    # Authentic sculpted Steinway Model D cheek blocks:
+    # flat vertical inner/outer side walls meeting a fluid compound-curved top sweep along a crisp lacquer bevel
+    arm_sweep = cubic_bezier(
+        (-1.235, 0.748),
+        (-1.140, 0.768),
+        (-1.028, 0.805),
+        (-0.923, 0.948),
+        14,
+    )
+    arm_profile = [(-1.235, 0.620)] + arm_sweep + [(-0.923, 0.948), (-0.923, 0.620)]
     for side in (-1, 1):
         cx = side * 0.698
-        # Clean profiled arm extruded across X so side silhouette sweeps smoothly up to rim height!
-        arm_profile = [
-            (-1.235, 0.620),
-            (-1.235, 0.748),
-            (-1.170, 0.778),
-            (-1.050, 0.818),
-            (-0.960, 0.895),
-            (-0.923, 0.946),
-            (-0.923, 0.620),
-        ]
         mesh_arm = bpy.data.meshes.new(f"CheekArm_{side}")
         bm_arm = bmesh.new()
         half_t = 0.082
@@ -662,15 +673,15 @@ def build_keyboard_88(mat_ivory, mat_ebony_satin, mat_ebony_gloss, mat_felt_red,
         bmesh.ops.bevel(
             bm_arm,
             geom=[e for e in bm_arm.edges if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > 0.45],
-            offset=0.008,
-            segments=2,
+            offset=0.0024,
+            segments=1,
             affect='EDGES',
             clamp_overlap=True,
         )
         bm_arm.to_mesh(mesh_arm)
         bm_arm.free()
         set_box_uvs(mesh_arm, 1.0)
-        link_obj(bpy.data.objects.new(f"CheekArm_{side}", mesh_arm), parent=kb_group, mat=mat_ebony_gloss, smooth=True)
+        link_obj(bpy.data.objects.new(f"CheekArm_{side}", mesh_arm), parent=kb_group, mat=mat_ebony_gloss, smooth=True, crisp_edges=True, split_angle_deg=26.0)
         # Inner crimson felt side cushion
         add_box(f"CheekFelt_{side}", (side * 0.616, -1.115, 0.718), (0.004, 0.160, 0.016), mat_felt_red, parent=kb_group, bevel_w=0.0)
 
@@ -738,17 +749,17 @@ def build_keyboard_88(mat_ivory, mat_ebony_satin, mat_ebony_gloss, mat_felt_red,
     bm_white.to_mesh(m_white)
     bm_white.free()
     set_box_uvs(m_white, 2.0)
-    link_obj(bpy.data.objects.new("Keys_White_52", m_white), parent=kb_group, mat=mat_ivory, smooth=True)
+    link_obj(bpy.data.objects.new("Keys_White_52", m_white), parent=kb_group, mat=mat_ivory, smooth=False)
 
     m_black = bpy.data.meshes.new("Keys_Black_36")
     bm_black.to_mesh(m_black)
     bm_black.free()
     set_box_uvs(m_black, 2.0)
-    link_obj(bpy.data.objects.new("Keys_Black_36", m_black), parent=kb_group, mat=mat_ebony_satin, smooth=True)
+    link_obj(bpy.data.objects.new("Keys_Black_36", m_black), parent=kb_group, mat=mat_ebony_satin, smooth=False)
 
-    # Open curved fallboard standing behind the keys with crisp gold STEINWAY & SONS lettering
-    add_box("Fallboard_Panel", (0, -1.015, 0.808), (1.236, 0.028, 0.140), mat_ebony_gloss, parent=kb_group, rot=(-0.22, 0, 0), bevel_w=0.006)
-    add_box("Fallboard_TopLip", (0, -0.996, 0.878), (1.242, 0.036, 0.018), mat_ebony_gloss, parent=kb_group, bevel_w=0.004)
+    # Open flat-faceted fallboard standing behind the keys with crisp gold STEINWAY & SONS lettering
+    add_box("Fallboard_Panel", (0, -1.015, 0.808), (1.236, 0.028, 0.140), mat_ebony_gloss, parent=kb_group, rot=(-0.22, 0, 0), bevel_w=0.0020)
+    add_box("Fallboard_TopLip", (0, -0.996, 0.878), (1.242, 0.036, 0.018), mat_ebony_gloss, parent=kb_group, bevel_w=0.0016)
     # Raised metallic gold serif wordmark on the front face of the fallboard!
     add_3d_text(
         "Fallboard_Logo_Steinway",
@@ -852,7 +863,7 @@ def build_interior_harp(outer_pts, inner_pts, mat_spruce, mat_gold_plate, mat_eb
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         bm.to_mesh(mesh)
         bm.free()
-        link_obj(bpy.data.objects.new(f"Plate_HoleRing_{idx}", mesh), parent=interior, mat=mat_gold_plate, smooth=True)
+        link_obj(bpy.data.objects.new(f"Plate_HoleRing_{idx}", mesh), parent=interior, mat=mat_gold_plate, smooth=True, crisp_edges=True, split_angle_deg=26.0)
 
     # 3. Four signature raised radial structural struts across the gold harp
     strut_defs = [
@@ -1028,11 +1039,11 @@ def build_lid_and_prop_stick(outer_pts, mat_ebony_gloss, mat_brass, mat_felt_red
         if y >= -0.58:
             main_pts.append((x, y))
     # Insert straight front fold seam endpoints cleanly
-    build_extruded_plate("Lid_Main", main_pts, 0.0, LID_THICK, bevel_w=0.006, mat=mat_ebony_gloss, parent=lid_pivot)
+    build_extruded_plate("Lid_Main", main_pts, 0.0, LID_THICK, bevel_w=0.0022, mat=mat_ebony_gloss, parent=lid_pivot)
 
     # Folded-back concert front flap matching rim shoulder width cleanly (y = -0.57..-0.24)
     flap_pts = [(0.02, -0.57), (1.535, -0.57), (1.535, -0.34), (1.505, -0.25), (0.02, -0.25)]
-    build_extruded_plate("Lid_FrontFlap_Folded", flap_pts, LID_THICK + 0.002, LID_THICK * 2.0, bevel_w=0.005, mat=mat_ebony_gloss, parent=lid_pivot)
+    build_extruded_plate("Lid_FrontFlap_Folded", flap_pts, LID_THICK + 0.002, LID_THICK * 2.0, bevel_w=0.0020, mat=mat_ebony_gloss, parent=lid_pivot)
 
     # 3 slim brass piano hinges connecting front flap seam along y = -0.575
     for hx in (0.28, 0.78, 1.28):
@@ -1145,9 +1156,9 @@ def build_artist_bench(center_x, center_y, mat_ebony_gloss, mat_leather, mat_bra
 
     # 2. Lower ebony hardwood apron frame
     apron_h = z_apron_top - z_apron_bot
-    add_box("Bench_Apron", (0, 0, (z_apron_bot + z_apron_top) * 0.5), (bw, bd, apron_h), mat_ebony_gloss, parent=bench, bevel_w=0.006)
+    add_box("Bench_Apron", (0, 0, (z_apron_bot + z_apron_top) * 0.5), (bw, bd, apron_h), mat_ebony_gloss, parent=bench, bevel_w=0.0020)
     # Recessed lower decorative step trim
-    add_box("Bench_ApronLip", (0, 0, z_apron_bot + 0.006), (bw + 0.006, bd + 0.006, 0.012), mat_ebony_gloss, parent=bench, bevel_w=0.002)
+    add_box("Bench_ApronLip", (0, 0, z_apron_bot + 0.006), (bw + 0.006, bd + 0.006, 0.012), mat_ebony_gloss, parent=bench, bevel_w=0.0014)
 
     # 3. Concealed recessed steel Micro-A-Just scissor lift hint inside the tiny gap
     add_box("Bench_LiftCore", (0, 0, (z_apron_top + z_skirt_bot) * 0.5), (bw - 0.070, bd - 0.070, 0.022), mat_steel, parent=bench, bevel_w=0.001)
@@ -1169,7 +1180,7 @@ def build_artist_bench(center_x, center_y, mat_ebony_gloss, mat_leather, mat_bra
         add_cylinder(f"Bench_KnobCap_{side}", (x_face + side * 0.043, 0, z_knob), (x_face + side * 0.047, 0, z_knob), 0.012, 0.009, segs=20, mat=mat_brass, parent=bench)
 
     # 5. Upper wooden seat base frame directly underneath cushion
-    add_box("Bench_SeatFrame", (0, 0, (z_skirt_bot + z_cush_base) * 0.5), (bw + 0.002, bd + 0.002, z_cush_base - z_skirt_bot + 0.006), mat_ebony_gloss, parent=bench, bevel_w=0.003)
+    add_box("Bench_SeatFrame", (0, 0, (z_skirt_bot + z_cush_base) * 0.5), (bw + 0.002, bd + 0.002, z_cush_base - z_skirt_bot + 0.006), mat_ebony_gloss, parent=bench, bevel_w=0.0016)
 
     # 6. Sculpted plush diamond-tufted leather cushion (high-res grid with real 3D dimples & creases!)
     cw = bw + 0.014
@@ -1310,13 +1321,13 @@ def main():
     outer_pts = get_outer_rim_points()
     inner_pts = inset_polygon(outer_pts, RIM_THICK)
 
-    # 1. Outer bent maple rim case (hollow beveled shell)
-    build_extruded_ring("Case_Rim_Shell", outer_pts, inner_pts, Z_RIM_BOT, Z_RIM_TOP, bevel_w=0.008, mat=mat_ebony_gloss, parent=root)
+    # 1. Outer bent maple rim case (hollow beveled shell with crisp vertical walls)
+    build_extruded_ring("Case_Rim_Shell", outer_pts, inner_pts, Z_RIM_BOT, Z_RIM_TOP, bevel_w=0.0032, mat=mat_ebony_gloss, parent=root)
 
     # Subtle bottom stepped molding bead tucked cleanly inside rim wall (zero coplanar overlap!)
     bead_outer = inset_polygon(outer_pts, -0.007)
     bead_inner = inset_polygon(outer_pts, 0.008)
-    build_extruded_ring("Case_Rim_BottomBead", bead_outer, bead_inner, Z_RIM_BOT - 0.001, Z_RIM_BOT + 0.022, bevel_w=0.003, mat=mat_ebony_gloss, parent=root)
+    build_extruded_ring("Case_Rim_BottomBead", bead_outer, bead_inner, Z_RIM_BOT - 0.001, Z_RIM_BOT + 0.022, bevel_w=0.0016, mat=mat_ebony_gloss, parent=root)
 
     # 2. Under-case spruce braces
     build_under_bracing(outer_pts, mat_spruce, mat_ebony_satin, parent=root)

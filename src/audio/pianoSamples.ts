@@ -9,6 +9,12 @@ export const PIANO_KEY_COUNT = 88;
 export const WHITE_KEY_COUNT = 52;
 export const BLACK_KEY_COUNT = 36;
 
+// Bösendorfer 290 Imperial extended 97-key range (C0 = MIDI 12 through C8 = MIDI 108)
+export const IMPERIAL_MIDI_MIN = 12; // C0 (Sub-contra C)
+export const IMPERIAL_KEY_COUNT = 97;
+export const EXTRA_BASS_NATURAL_COUNT = 5; // C0, D0, E0, F0, G0
+export const EXTRA_BASS_SHARP_COUNT = 4; // C#0, D#0, F#0, G#0
+
 export const PIANO_AUDIO_BASE_URL = '/audio/piano';
 
 export const NOTE_NAMES_SHARP = [
@@ -72,7 +78,9 @@ export interface PianoKeyMeta {
   midi: number;
   noteName: string;
   isBlack: boolean;
-  /** Index within the 52 white keys or 36 black keys, sorted low (-X) to high (+X). */
+  /** True for the 9 sub-bass extension keys (C0–G#0) unique to the Bösendorfer 290 Imperial. */
+  isExtraBass?: boolean;
+  /** Index within the key color group, sorted low (-X) to high (+X). */
   colorIndex: number;
 }
 
@@ -115,6 +123,56 @@ export function buildAllPianoKeysMeta(): {
 }
 
 /**
+ * Extra 9 sub-bass keys (C0–G#0, MIDI 12–20) unique to the Bösendorfer 290 Imperial:
+ *   - 5 black-finished natural keys: C0 (12), D0 (14), E0 (16), F0 (17), G0 (19)
+ *   - 4 raised sharp keys: C#0 (13), D#0 (15), F#0 (18), G#0 (20)
+ */
+export function buildExtraBassKeysMeta(): {
+  all: PianoKeyMeta[];
+  naturals: PianoKeyMeta[];
+  sharps: PianoKeyMeta[];
+} {
+  const all: PianoKeyMeta[] = [];
+  const naturals: PianoKeyMeta[] = [];
+  const sharps: PianoKeyMeta[] = [];
+  for (let midi = IMPERIAL_MIDI_MIN; midi < PIANO_MIDI_MIN; midi++) {
+    const black = isBlackMidi(midi);
+    const meta: PianoKeyMeta = {
+      midi,
+      noteName: midiToNoteName(midi),
+      isBlack: black,
+      isExtraBass: true,
+      colorIndex: black ? sharps.length : naturals.length,
+    };
+    all.push(meta);
+    if (black) {
+      sharps.push(meta);
+    } else {
+      naturals.push(meta);
+    }
+  }
+  return { all, naturals, sharps };
+}
+
+export function buildImperial97KeysMeta(): {
+  all: PianoKeyMeta[];
+  whites: PianoKeyMeta[];
+  blacks: PianoKeyMeta[];
+  extraBassNaturals: PianoKeyMeta[];
+  extraBassSharps: PianoKeyMeta[];
+} {
+  const extra = buildExtraBassKeysMeta();
+  const std = buildAllPianoKeysMeta();
+  return {
+    all: [...extra.all, ...std.all],
+    whites: std.whites,
+    blacks: std.blacks,
+    extraBassNaturals: extra.naturals,
+    extraBassSharps: extra.sharps,
+  };
+}
+
+/**
  * Find the closest sample zone (preferring loaded zones when provided) so every
  * key from A0 to C8 plays smoothly even while secondary octaves finish loading.
  */
@@ -147,16 +205,20 @@ export function semitoneToPlaybackRate(targetMidi: number, rootMidi: number): nu
   return Math.pow(2, (targetMidi - rootMidi) / 12);
 }
 
-/** Slightly tighter natural damper release on higher strings, longer bloom on bass. */
+/** Slightly tighter natural damper release on higher strings, longer bloom on deep & sub-bass notes. */
 export function computeReleaseSeconds(midi: number): number {
+  if (midi < PIANO_MIDI_MIN) {
+    const extraDepth = Math.min(1, (PIANO_MIDI_MIN - midi) / (PIANO_MIDI_MIN - IMPERIAL_MIDI_MIN));
+    return 1.15 + extraDepth * 0.22;
+  }
   const norm = Math.max(0, Math.min(1, (midi - PIANO_MIDI_MIN) / (PIANO_MIDI_MAX - PIANO_MIDI_MIN)));
   return 1.15 - norm * 0.72;
 }
 
-/** Subtle stereo pan following real concert grand player perspective (-0.42 bass to +0.42 treble). */
+/** Subtle stereo pan following real concert grand player perspective (-0.48 sub-bass to +0.42 treble). */
 export function computeStereoPan(midi: number): number {
   const norm = (midi - PIANO_MIDI_MIN) / (PIANO_MIDI_MAX - PIANO_MIDI_MIN);
-  return Math.max(-0.45, Math.min(0.45, (norm - 0.5) * 0.84));
+  return Math.max(-0.48, Math.min(0.45, (norm - 0.5) * 0.84));
 }
 
 export interface KeyBinding {

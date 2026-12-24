@@ -126,7 +126,7 @@ export function PianoCanvas({
         }}
         onCreated={handleCreated}
       >
-        <StudioEnvironment isSoftwareGl={isSoftwareGl} lighting={lighting} />
+        <StudioEnvironment isSoftwareGl={isSoftwareGl} pianoId={pianoId} lighting={lighting} />
         <Suspense fallback={null}>
           <PianoModel
             pianoId={pianoId}

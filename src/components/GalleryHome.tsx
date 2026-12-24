@@ -42,7 +42,7 @@ function PianoGalleryCard({ piano, index, onSelect }: PianoCardProps) {
             src={thumbnailUrl}
             alt={piano.thumbnailAlt}
             referrerPolicy="no-referrer"
-            loading={index < 2 ? 'eager' : 'lazy'}
+            loading={index < 3 ? 'eager' : 'lazy'}
             onError={() => setImageFailed(true)}
             className="h-full w-full object-cover object-center transition-transform duration-700 ease-out group-hover:scale-[1.035]"
           />
@@ -63,7 +63,7 @@ function PianoGalleryCard({ piano, index, onSelect }: PianoCardProps) {
           <span className="tabular-nums text-[#b8b1a5]">{piano.lengthSummary}</span>
         </p>
 
-        <h2 className="mt-2 font-[family-name:var(--font-display)] text-[clamp(1.65rem,2.4vw,2.15rem)] font-normal leading-[1.12] tracking-[0.015em] text-[#f4efe6]">
+        <h2 className="mt-2 font-[family-name:var(--font-display)] text-[clamp(1.38rem,1.9vw,1.82rem)] font-normal leading-[1.14] tracking-[0.015em] text-[#f4efe6] [text-wrap:balance]">
           {piano.fullName}
         </h2>
 
@@ -113,7 +113,7 @@ export function GalleryHome({ pianos, onSelectPiano }: GalleryHomeProps) {
         className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_70%_45%_at_50%_-10%,rgba(200,169,106,0.10),transparent_70%)]"
       />
 
-      <div className="relative mx-auto flex min-h-full w-full max-w-[1180px] flex-col px-6 py-10 sm:px-10 sm:py-14 lg:py-16">
+      <div className="relative mx-auto flex min-h-full w-full max-w-[1340px] flex-col px-6 py-10 sm:px-10 sm:py-14 lg:py-16">
         {/* Minimal editorial masthead */}
         <header className="flex flex-col items-start justify-between gap-4 border-b border-white/10 pb-8 sm:flex-row sm:items-end sm:pb-10">
           <div>
@@ -124,7 +124,7 @@ export function GalleryHome({ pianos, onSelectPiano }: GalleryHomeProps) {
               典藏音樂會平台鋼琴
             </h1>
             <p className="mt-3 max-w-xl text-sm leading-relaxed tracking-[0.02em] text-[#9b958a]">
-              精選旗艦級 3D 互動鋼琴展廳。點選琴款即可自由旋轉鑑賞、親手試彈 88 鍵，並聆聽內建自動演奏樂曲。
+              精選旗艦級 3D 互動鋼琴展廳。點選琴款即可自由旋轉鑑賞、親手試彈 88 / 97 鍵，並聆聽內建自動演奏樂曲。
             </p>
           </div>
 
@@ -136,7 +136,7 @@ export function GalleryHome({ pianos, onSelectPiano }: GalleryHomeProps) {
         {/* Balanced gallery grid */}
         <section
           aria-label="鋼琴典藏列表"
-          className="mt-8 grid flex-1 grid-cols-1 items-stretch gap-6 sm:mt-10 md:grid-cols-2 lg:gap-8"
+          className="mt-8 grid flex-1 grid-cols-1 items-stretch gap-6 sm:mt-10 md:grid-cols-2 lg:grid-cols-3 lg:gap-7"
         >
           {pianos.map((piano, index) => (
             <PianoGalleryCard
@@ -151,7 +151,7 @@ export function GalleryHome({ pianos, onSelectPiano }: GalleryHomeProps) {
         {/* Quiet gallery colophon */}
         <footer className="mt-10 flex flex-col gap-2 border-t border-white/8 pt-6 text-[11px] tracking-[0.12em] text-[#736d63] sm:mt-12 sm:flex-row sm:items-center sm:justify-between">
           <span>3D 模型與音源採按需載入，點擊進入專屬展廳</span>
-          <span>Steinway &amp; Sons · Yamaha</span>
+          <span>Steinway &amp; Sons · Yamaha · Bösendorfer</span>
         </footer>
       </div>
     </main>

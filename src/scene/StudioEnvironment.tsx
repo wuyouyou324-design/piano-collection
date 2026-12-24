@@ -4,9 +4,11 @@ import { ContactShadows } from '@react-three/drei';
 import * as THREE from 'three';
 
 import type { PianoLightingConfig } from '../data/pianos';
+import { createSoftboxTexture } from './pbrTextures';
 
 interface StudioEnvironmentProps {
   isSoftwareGl: boolean;
+  pianoId?: string;
   lighting?: PianoLightingConfig;
 }
 
@@ -95,42 +97,77 @@ function createShowroomFloorTextures(maxAnisotropy: number) {
  * elongated softbox strips so black Steinway lacquer stays deep obsidian with crisp,
  * jewel-like edge highlights rather than washing out into chrome/silver.
  */
-function buildShowroomEnvMap(renderer: THREE.WebGLRenderer): THREE.Texture {
+function buildShowroomEnvMap(renderer: THREE.WebGLRenderer, isYamahaCfx: boolean): THREE.Texture {
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
 
   const studio = new THREE.Scene();
-  studio.background = new THREE.Color('#09090b');
+  studio.background = new THREE.Color(isYamahaCfx ? '#0d0d10' : '#09090b');
 
-  // Subtle dark ambient enclosure floor/ceiling bounce
   const disposables: Array<{ dispose: () => void }> = [];
-  const addPanel = (
-    pos: [number, number, number],
-    rot: [number, number, number],
-    size: [number, number, number],
-    color: [number, number, number]
-  ) => {
-    const geo = new THREE.BoxGeometry(...size);
-    const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(...color) });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.position.set(...pos);
-    mesh.rotation.set(...rot);
-    studio.add(mesh);
-    disposables.push(geo, mat);
-  };
 
-  // Overhead narrow warm key ribbon tracing across the open lid & curved treble bentside
-  addPanel([2.4, 6.2, 2.2], [0.22, -0.35, -0.18], [9.5, 0.2, 1.35], [2.8, 2.35, 1.75]);
-  // Cool rim strip on far side separating black lacquer silhouette from obsidian void
-  addPanel([-5.2, 4.8, -3.2], [-0.15, 0.45, 0.28], [8.5, 0.2, 1.0], [1.45, 1.72, 2.25]);
-  // Warm champagne side bounce sculpting the S-curve treble waist
-  addPanel([7.2, 2.0, -0.8], [0, 0, 0], [0.35, 2.6, 6.5], [2.1, 1.65, 0.95]);
-  // Subtle front-left soft vertical accent for bass cheek & brass fallboard logo
-  addPanel([-6.2, 2.2, 3.6], [0, -0.45, 0], [0.35, 2.2, 4.2], [1.35, 1.25, 1.1]);
-  // Soft overhead dome bounce for gold cast-iron harp & strings
-  addPanel([0, 7.8, 0], [0, 0, 0], [4.5, 0.2, 4.5], [0.62, 0.56, 0.46]);
+  if (isYamahaCfx) {
+    // Tight, restrained grazing studio strips placed high & behind the silhouette:
+    // flat panels stay deep jet-black while crisp chamfered edges catch clean architectural lines.
+    const addSoftbox = (
+      pos: [number, number, number],
+      lookAt: [number, number, number],
+      size: [number, number],
+      color: [number, number, number],
+      softness = 0.65
+    ) => {
+      const geo = new THREE.PlaneGeometry(size[0], size[1]);
+      const tex = createSoftboxTexture(color, softness);
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(...pos);
+      mesh.lookAt(...lookAt);
+      studio.add(mesh);
+      disposables.push(geo, tex, mat);
+    };
 
-  const rt = pmrem.fromScene(studio, 0.035);
+    // High narrow overhead rim strip tracing the sharp lid edge & curved bentside lip
+    addSoftbox([0.8, 9.2, -0.8], [0, 0.7, 0], [11, 3.2], [0.54, 0.56, 0.60], 0.68);
+    // Low-intensity grazing side rim along treble waist (never floods front cheek/fallboard)
+    addSoftbox([10.5, 2.2, -2.6], [0, 0.7, -0.4], [10, 2.4], [0.42, 0.44, 0.48], 0.68);
+    // Cool rear silhouette strip separating sharp bass spine & matte lid from dark gallery
+    addSoftbox([-8.8, 5.4, -5.8], [0, 0.8, 0], [11, 3.0], [0.38, 0.44, 0.54], 0.70);
+    // Subtle front-left low-output accent just enough to read bronze lettering & key bevels
+    addSoftbox([-8.2, 4.2, 6.2], [0, 0.75, 0.8], [7, 2.8], [0.30, 0.32, 0.36], 0.75);
+  } else {
+    const addPanel = (
+      pos: [number, number, number],
+      rot: [number, number, number],
+      size: [number, number, number],
+      color: [number, number, number]
+    ) => {
+      const geo = new THREE.BoxGeometry(...size);
+      const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color(...color) });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(...pos);
+      mesh.rotation.set(...rot);
+      studio.add(mesh);
+      disposables.push(geo, mat);
+    };
+
+    // Overhead narrow warm key ribbon tracing across the open lid & curved treble bentside
+    addPanel([2.4, 6.2, 2.2], [0.22, -0.35, -0.18], [9.5, 0.2, 1.35], [2.8, 2.35, 1.75]);
+    // Cool rim strip on far side separating black lacquer silhouette from obsidian void
+    addPanel([-5.2, 4.8, -3.2], [-0.15, 0.45, 0.28], [8.5, 0.2, 1.0], [1.45, 1.72, 2.25]);
+    // Warm champagne side bounce sculpting the S-curve treble waist
+    addPanel([7.2, 2.0, -0.8], [0, 0, 0], [0.35, 2.6, 6.5], [2.1, 1.65, 0.95]);
+    // Subtle front-left soft vertical accent for bass cheek & brass fallboard logo
+    addPanel([-6.2, 2.2, 3.6], [0, -0.45, 0], [0.35, 2.2, 4.2], [1.35, 1.25, 1.1]);
+    // Soft overhead dome bounce for gold cast-iron harp & strings
+    addPanel([0, 7.8, 0], [0, 0, 0], [4.5, 0.2, 4.5], [0.62, 0.56, 0.46]);
+  }
+
+  const rt = pmrem.fromScene(studio, isYamahaCfx ? 0.055 : 0.035);
   disposables.forEach((d) => d.dispose());
   pmrem.dispose();
 
@@ -139,9 +176,11 @@ function buildShowroomEnvMap(renderer: THREE.WebGLRenderer): THREE.Texture {
 
 export function StudioEnvironment({
   isSoftwareGl,
+  pianoId = 'steinway-model-d',
   lighting = DEFAULT_LIGHTING,
 }: StudioEnvironmentProps) {
   const { gl, scene } = useThree();
+  const isYamahaCfx = pianoId === 'yamaha-cfx';
 
   const floorTex = useMemo(
     () => createShowroomFloorTextures(gl.capabilities.getMaxAnisotropy()),
@@ -149,14 +188,14 @@ export function StudioEnvironment({
   );
 
   useEffect(() => {
-    const envTexture = buildShowroomEnvMap(gl);
+    const envTexture = buildShowroomEnvMap(gl, isYamahaCfx);
     const prevEnv = scene.environment;
     scene.environment = envTexture;
     return () => {
       scene.environment = prevEnv;
       envTexture.dispose();
     };
-  }, [gl, scene]);
+  }, [gl, scene, isYamahaCfx]);
 
   useEffect(() => {
     return () => {
@@ -172,13 +211,22 @@ export function StudioEnvironment({
       <color attach="background" args={['#070709']} />
       <fogExp2 attach="fog" args={['#070709', 0.088]} />
 
-      {/* Restrained cool/warm hemisphere balance so black piano stays deeply dramatic */}
-      <hemisphereLight args={['#8aa0c2', '#14110f', 0.34]} />
+      {/* Zero-reflection pure diffuse lift for Yamaha CFX so flat dark planes separate cleanly */}
+      {isYamahaCfx && <ambientLight color="#d8e0eb" intensity={0.28} />}
 
-      {/* Warm cinema key light sculpting lid, bentside curve, gold harp & keys */}
+      {/* Neutral sky/ground hemisphere fill (cool-graphite ground keeps matte lid underside crisp without dusty gray top faces) */}
+      <hemisphereLight
+        args={[
+          isYamahaCfx ? '#9fb0c4' : '#a4b2c7',
+          isYamahaCfx ? '#7a828f' : '#201d1a',
+          isYamahaCfx ? 0.88 : 0.34,
+        ]}
+      />
+
+      {/* Cinema key light (high raking angle for Yamaha CFX so flat faces stay crisp & glare-free) */}
       <directionalLight
-        position={[4.6, 5.8, 4.2]}
-        intensity={2.45}
+        position={isYamahaCfx ? [5.2, 8.6, 1.2] : [4.6, 5.8, 4.2]}
+        intensity={isYamahaCfx ? 1.28 : 2.45}
         color={lighting.keyLightColor}
         castShadow={!isSoftwareGl}
         shadow-mapSize={[1024, 1024]}
@@ -192,19 +240,27 @@ export function StudioEnvironment({
         shadow-normalBias={0.02}
       />
 
-      {/* Champagne-gold rim backlight lifted slightly to outline the lid & curve without floor glare */}
-      <directionalLight position={[-4.2, 5.4, -4.6]} intensity={1.18} color={lighting.rimLightColor} />
+      {/* Rim backlight delineating sharp lid & bentside silhouette */}
+      <directionalLight
+        position={[-4.8, 6.2, -5.0]}
+        intensity={isYamahaCfx ? 0.68 : 1.18}
+        color={lighting.rimLightColor}
+      />
 
-      {/* Soft cool fill on keyboard bass side */}
-      <directionalLight position={[-5.2, 2.6, 3.0]} intensity={0.46} color={lighting.fillLightColor} />
+      {/* Restrained cool fill separating matte black inner lid & leather bench textures */}
+      <directionalLight
+        position={[-5.6, 3.2, 2.8]}
+        intensity={isYamahaCfx ? 0.72 : 0.46}
+        color={lighting.fillLightColor}
+      />
 
-      {/* Focused gallery pool illuminating the 88 keys & gold cast-iron harp */}
+      {/* Focused low-glare overhead pool centered over keys & cast-iron harp */}
       <spotLight
-        position={[2.0, 4.0, 1.8]}
-        angle={0.46}
-        penumbra={0.88}
-        intensity={11}
-        distance={9}
+        position={isYamahaCfx ? [0.6, 4.4, -0.2] : [2.0, 4.2, 1.9]}
+        angle={isYamahaCfx ? 0.52 : 0.46}
+        penumbra={isYamahaCfx ? 0.96 : 0.88}
+        intensity={isYamahaCfx ? 4.8 : 11}
+        distance={10}
         decay={2}
         color={lighting.spotLightColor}
       />
@@ -218,12 +274,13 @@ export function StudioEnvironment({
       >
         <circleGeometry args={[12, 80]} />
         <meshStandardMaterial
+          color={isYamahaCfx ? '#66686e' : '#ffffff'}
           map={floorTex.colorMap}
           alphaMap={floorTex.alphaMap}
           roughnessMap={floorTex.roughnessMap}
           roughness={0.96}
           metalness={0.0}
-          envMapIntensity={0.06}
+          envMapIntensity={isYamahaCfx ? 0.03 : 0.06}
           transparent
         />
       </mesh>

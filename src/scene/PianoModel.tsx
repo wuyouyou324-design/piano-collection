@@ -4,6 +4,7 @@ import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { PIANO_MODEL_URL } from './pianoConfig';
 import { buildInteractiveKeys, pickNearestKeyByLocalXZ } from './keyboardBuilder';
+import { createYamahaSurfaceTextures } from './pbrTextures';
 
 interface PianoModelProps {
   isSoftwareGl: boolean;
@@ -18,12 +19,13 @@ interface PianoModelProps {
 
 const WHITE_ACTIVE_EMISSIVE = new THREE.Color('#2c2112');
 const BLACK_ACTIVE_EMISSIVE = new THREE.Color('#3d2c15');
+const EXTRA_BASS_ACTIVE_EMISSIVE = new THREE.Color('#6b4718');
 const _localHitPoint = new THREE.Vector3();
 
 /**
  * Loads a Blender-authored concert grand GLB, tunes PBR clearcoat/matte/metallic
- * response for both Steinway & Sons Model D and Yamaha CFX, and splits the 88 keys
- * into individually playable, rear-pivoted meshes.
+ * response for Steinway & Sons Model D, Yamaha CFX, and Bösendorfer 290 Imperial,
+ * and splits all 88 or 97 keys into individually playable, rear-pivoted meshes.
  */
 export function PianoModel({
   isSoftwareGl,
@@ -53,10 +55,15 @@ export function PianoModel({
     keyMeshes,
     hitBoxMesh,
     blackMaxZ,
+    surfaceTextures,
     disposableGeometries,
     disposableMaterials,
   } = useMemo(() => {
     const root = gltf.scene.clone(true);
+    const isYamahaCfx = pianoId === 'yamaha-cfx';
+    const isBosendorfer = pianoId === 'bosendorfer-imperial-290';
+    const maxAniso = gl.capabilities.getMaxAnisotropy();
+    const textures = isYamahaCfx ? createYamahaSurfaceTextures(maxAniso) : null;
 
     root.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) {
@@ -76,88 +83,168 @@ export function PianoModel({
       if (matName.includes('Ebony_Gloss')) {
         // Dispose unused standard clone before substituting physical lacquer material
         cloned.dispose();
-        const phys = new THREE.MeshPhysicalMaterial({
-          name: matName,
-          color: new THREE.Color('#040406'),
-          metalness: 0.0,
-          roughness: 0.11,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.055,
-          envMapIntensity: 0.56,
-          reflectivity: 0.68,
-        });
+        const phys = isYamahaCfx
+          ? new THREE.MeshPhysicalMaterial({
+              name: matName,
+              color: new THREE.Color('#0f1116'),
+              metalness: 0.0,
+              roughness: 0.16,
+              roughnessMap: textures?.lacquerRoughness ?? null,
+              clearcoat: 0.28,
+              clearcoatRoughness: 0.12,
+              envMapIntensity: 0.18,
+              reflectivity: 0.22,
+            })
+          : new THREE.MeshPhysicalMaterial({
+              name: matName,
+              color: new THREE.Color('#040406'),
+              metalness: 0.0,
+              roughness: 0.11,
+              clearcoat: 1.0,
+              clearcoatRoughness: 0.055,
+              envMapIntensity: 0.56,
+              reflectivity: 0.68,
+            });
         obj.material = phys;
         return;
       }
 
       if (matName.includes('Ebony_MatteLid')) {
-        // Authentic Yamaha CFX anti-glare matte inner lid underside & prop stick (no clearcoat)
-        cloned.color = new THREE.Color('#161618');
+        // Authentic Yamaha CFX anti-glare matte-satin charcoal wood underside & prop stick (no clearcoat)
+        cloned.color = new THREE.Color('#2d3038');
         cloned.metalness = 0.0;
-        cloned.roughness = 0.74;
-        cloned.envMapIntensity = 0.22;
+        cloned.roughness = 1.0;
+        if (textures) {
+          cloned.roughnessMap = textures.woodGrainRoughness;
+          cloned.bumpMap = textures.woodGrainBump;
+          cloned.bumpScale = 0.0038;
+        } else {
+          cloned.roughness = 0.84;
+        }
+        cloned.envMapIntensity = 0.14;
       } else if (matName.includes('Brass_Bronze')) {
-        // Warm bronze-gold Yamaha rim & fallboard lettering
-        cloned.color = new THREE.Color('#c6924a');
+        // Refined brushed bronze-gold Yamaha rim & fallboard lettering
+        cloned.color = new THREE.Color('#bf904a');
+        cloned.metalness = 0.88;
+        cloned.roughness = isYamahaCfx ? 0.32 : 0.24;
+        cloned.envMapIntensity = isYamahaCfx ? 0.96 : 1.18;
+      } else if (matName.includes('Brass_Gold')) {
+        // Warm Viennese antique-gold lettering, hinges & leg cuffs for Bösendorfer Imperial 290
+        cloned.color = new THREE.Color('#d8ad4d');
         cloned.metalness = 0.94;
-        cloned.roughness = 0.24;
-        cloned.envMapIntensity = 1.18;
+        cloned.roughness = 0.20;
+        cloned.envMapIntensity = 1.28;
       } else if (matName.includes('Brass')) {
-        cloned.color = new THREE.Color('#d4a84f');
-        cloned.metalness = 0.96;
-        cloned.roughness = 0.19;
-        cloned.envMapIntensity = 1.25;
+        cloned.color = new THREE.Color(isYamahaCfx ? '#caa252' : '#d4a84f');
+        cloned.metalness = isYamahaCfx ? 0.90 : 0.96;
+        cloned.roughness = isYamahaCfx ? 0.29 : 0.19;
+        cloned.envMapIntensity = isYamahaCfx ? 0.92 : 1.25;
       } else if (matName.includes('Plate_GoldBronze')) {
-        cloned.color = new THREE.Color('#c89c4c');
-        cloned.metalness = 0.80;
-        cloned.roughness = 0.34;
-        cloned.envMapIntensity = 0.92;
+        if (isYamahaCfx && textures) {
+          // Yamaha V-Pro vacuum-molded champagne-bronze sand-cast iron texture
+          cloned.color = new THREE.Color('#cfb474');
+          cloned.metalness = 0.78;
+          cloned.roughness = 1.0;
+          cloned.roughnessMap = textures.castPlateRoughness;
+          cloned.bumpMap = textures.castPlateBump;
+          cloned.bumpScale = 0.0032;
+          cloned.envMapIntensity = 0.78;
+        } else {
+          cloned.color = new THREE.Color('#c89c4c');
+          cloned.metalness = 0.80;
+          cloned.roughness = 0.34;
+          cloned.envMapIntensity = 0.92;
+        }
       } else if (matName.includes('Strings_Steel')) {
-        cloned.metalness = 0.96;
-        cloned.roughness = 0.22;
-        cloned.envMapIntensity = 1.1;
-      } else if (matName.includes('Strings_Copper')) {
         cloned.metalness = 0.92;
-        cloned.roughness = 0.28;
-        cloned.envMapIntensity = 1.05;
+        cloned.roughness = isYamahaCfx ? 0.30 : 0.22;
+        cloned.envMapIntensity = isYamahaCfx ? 0.86 : 1.1;
+      } else if (matName.includes('Strings_Copper')) {
+        cloned.metalness = 0.88;
+        cloned.roughness = isYamahaCfx ? 0.34 : 0.28;
+        cloned.envMapIntensity = isYamahaCfx ? 0.84 : 1.05;
       } else if (matName.includes('TuningPins_Nickel')) {
-        cloned.metalness = 0.95;
-        cloned.roughness = 0.24;
-        cloned.envMapIntensity = 1.05;
+        cloned.metalness = 0.90;
+        cloned.roughness = isYamahaCfx ? 0.32 : 0.24;
+        cloned.envMapIntensity = isYamahaCfx ? 0.82 : 1.05;
       } else if (matName.includes('Soundboard_Spruce')) {
-        cloned.roughness = 0.48;
+        cloned.roughness = isYamahaCfx ? 0.64 : 0.48;
         cloned.metalness = 0.0;
-        cloned.envMapIntensity = 0.42;
+        cloned.envMapIntensity = isYamahaCfx ? 0.30 : 0.42;
+      } else if (matName.includes('Key_BassNatural')) {
+        // Bösendorfer 290 Imperial extra 5 sub-bass natural keys (C0–G0):
+        // rich satin dark charcoal-ebony with crisp sheen so each key reads clearly beside A0 & sharps
+        cloned.color = new THREE.Color('#2c2825');
+        cloned.roughness = 0.28;
+        cloned.metalness = 0.04;
+        cloned.envMapIntensity = 0.72;
+      } else if (matName.includes('Key_BassSharp')) {
+        // Bösendorfer 290 Imperial extra 4 raised sub-bass sharp keys (C#0–G#0)
+        cloned.color = new THREE.Color('#0e0e11');
+        cloned.roughness = 0.58;
+        cloned.metalness = 0.0;
+        cloned.envMapIntensity = 0.28;
       } else if (matName.includes('Key_Ivory')) {
-        cloned.color = new THREE.Color('#ede7da');
-        cloned.roughness = 0.24;
-        cloned.metalness = 0.0;
-        cloned.envMapIntensity = 0.48;
+        if (isYamahaCfx && textures) {
+          // Authentic moisture-absorbing matte-satin Ivorite white keys
+          cloned.color = new THREE.Color('#eae3d4');
+          cloned.roughness = 1.0;
+          cloned.roughnessMap = textures.ivoriteRoughness;
+          cloned.metalness = 0.0;
+          cloned.envMapIntensity = 0.28;
+        } else {
+          cloned.color = new THREE.Color(isBosendorfer ? '#efe8d9' : '#ede7da');
+          cloned.roughness = 0.24;
+          cloned.metalness = 0.0;
+          cloned.envMapIntensity = 0.48;
+        }
       } else if (matName.includes('Hammer_Felt')) {
-        cloned.color = new THREE.Color('#efeae0');
-        cloned.roughness = 0.94;
-        cloned.metalness = 0.0;
-        cloned.envMapIntensity = 0.24;
-      } else if (matName.includes('Felt_Crimson')) {
+        cloned.color = new THREE.Color('#ece6da');
         cloned.roughness = 0.96;
         cloned.metalness = 0.0;
-        cloned.envMapIntensity = 0.22;
+        cloned.envMapIntensity = 0.18;
+      } else if (matName.includes('Felt_Crimson')) {
+        cloned.roughness = 0.97;
+        cloned.metalness = 0.0;
+        cloned.envMapIntensity = 0.18;
       } else if (matName.includes('Iron_Matte')) {
-        cloned.color = new THREE.Color('#1a1a1d');
-        cloned.metalness = 0.48;
-        cloned.roughness = 0.62;
-        cloned.envMapIntensity = 0.35;
+        cloned.color = new THREE.Color(isYamahaCfx ? '#2a2d34' : '#202024');
+        cloned.metalness = 0.42;
+        cloned.roughness = 0.68;
+        cloned.envMapIntensity = isYamahaCfx ? 0.20 : 0.28;
       } else if (matName.includes('Ebony_Satin')) {
-        cloned.color = new THREE.Color('#141315');
-        cloned.roughness = 0.56;
-        cloned.envMapIntensity = 0.35;
+        if (isYamahaCfx && textures) {
+          // Satin ebony wood grain for perforated music desk, black keys, and trim
+          cloned.color = new THREE.Color('#1c1f24');
+          cloned.metalness = 0.0;
+          cloned.roughness = 0.90;
+          cloned.roughnessMap = textures.woodGrainRoughness;
+          cloned.bumpMap = textures.woodGrainBump;
+          cloned.bumpScale = 0.0022;
+          cloned.envMapIntensity = 0.16;
+        } else {
+          cloned.color = new THREE.Color('#141315');
+          cloned.roughness = 0.56;
+          cloned.envMapIntensity = 0.35;
+        }
       } else if (matName.includes('Bench_Leather')) {
-        cloned.color = new THREE.Color('#191716');
-        cloned.metalness = 0.02;
-        cloned.roughness = 0.44;
-        cloned.envMapIntensity = 0.58;
+        if (isYamahaCfx && textures) {
+          // Supple pebbled matte-satin neutral concert black leather (no muddy brown cast)
+          cloned.color = new THREE.Color('#1e2024');
+          cloned.metalness = 0.0;
+          cloned.roughness = 1.0;
+          cloned.roughnessMap = textures.leatherRoughness;
+          cloned.bumpMap = textures.leatherBump;
+          cloned.bumpScale = 0.0055;
+          cloned.envMapIntensity = 0.15;
+        } else {
+          cloned.color = new THREE.Color('#191716');
+          cloned.metalness = 0.02;
+          cloned.roughness = 0.44;
+          cloned.envMapIntensity = 0.58;
+        }
       } else {
-        cloned.envMapIntensity = 0.55;
+        cloned.envMapIntensity = isYamahaCfx ? 0.36 : 0.55;
       }
 
       obj.material = cloned;
@@ -170,12 +257,13 @@ export function PianoModel({
       keyMeshes: split.entries.map((entry) => entry.mesh),
       hitBoxMesh: split.hitBoxMesh,
       blackMaxZ: split.blackMaxZ,
+      surfaceTextures: textures,
       disposableGeometries: split.disposableGeometries,
       disposableMaterials: split.disposableMaterials,
     };
-  }, [gltf.scene, isSoftwareGl]);
+  }, [gltf.scene, isSoftwareGl, pianoId, gl]);
 
-  // Dispose cloned materials and split key geometries on unmount / model change
+  // Dispose cloned materials, procedural textures, and split key geometries on unmount / model change
   useEffect(() => {
     document.body.dataset.interactiveKeyCount = String(keyEntries.length);
     const keyMatSet = new Set<THREE.Material>(disposableMaterials);
@@ -195,8 +283,9 @@ export function PianoModel({
       });
       disposableMaterials.forEach((m) => m.dispose());
       disposableGeometries.forEach((g) => g.dispose());
+      surfaceTextures?.dispose();
     };
-  }, [clonedScene, keyEntries.length, disposableGeometries, disposableMaterials]);
+  }, [clonedScene, keyEntries.length, disposableGeometries, disposableMaterials, surfaceTextures]);
 
   // Capture-phase pointer interception in Play Mode blocks OrbitControls (same domElement listener!)
   // ONLY when pressing directly on a key or the padded keyboard touch zone.
@@ -362,9 +451,11 @@ export function PianoModel({
       }
 
       const targetEmissive = isDown
-        ? entry.meta.isBlack
-          ? BLACK_ACTIVE_EMISSIVE
-          : WHITE_ACTIVE_EMISSIVE
+        ? entry.meta.isExtraBass
+          ? EXTRA_BASS_ACTIVE_EMISSIVE
+          : entry.meta.isBlack
+            ? BLACK_ACTIVE_EMISSIVE
+            : WHITE_ACTIVE_EMISSIVE
         : entry.restEmissive;
       if (!entry.material.emissive.equals(targetEmissive)) {
         entry.material.emissive.copy(targetEmissive);

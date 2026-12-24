@@ -3,11 +3,17 @@ import assert from 'node:assert/strict';
 import {
   BLACK_KEY_COUNT,
   buildAllPianoKeysMeta,
+  buildExtraBassKeysMeta,
+  buildImperial97KeysMeta,
   clampVolume,
   computeReleaseSeconds,
   computeStereoPan,
+  EXTRA_BASS_NATURAL_COUNT,
+  EXTRA_BASS_SHARP_COUNT,
   formatActiveNotes,
   getBindingByCode,
+  IMPERIAL_KEY_COUNT,
+  IMPERIAL_MIDI_MIN,
   KEYBOARD_BINDINGS,
   midiToNoteName,
   PIANO_KEY_COUNT,
@@ -90,4 +96,35 @@ test('release decay, stereo pan, volume curve, and active chord formatting behav
   assert.ok(volumeToGain(0.8, false) > volumeToGain(0.4, false));
   assert.equal(formatActiveNotes([67, 60, 64]), 'C4 · E4 · G4');
   assert.equal(formatActiveNotes([]), '');
+});
+
+test('Bösendorfer 290 Imperial 97-key metadata adds exact 9 extra bass keys (C0–G#0)', () => {
+  const extra = buildExtraBassKeysMeta();
+  assert.equal(extra.all.length, 9);
+  assert.equal(extra.naturals.length, EXTRA_BASS_NATURAL_COUNT);
+  assert.equal(extra.sharps.length, EXTRA_BASS_SHARP_COUNT);
+  assert.deepEqual(
+    extra.naturals.map((k) => k.noteName),
+    ['C0', 'D0', 'E0', 'F0', 'G0']
+  );
+  assert.deepEqual(
+    extra.sharps.map((k) => k.noteName),
+    ['C#0', 'D#0', 'F#0', 'G#0']
+  );
+  assert.ok(extra.all.every((k) => k.isExtraBass === true));
+
+  const full = buildImperial97KeysMeta();
+  assert.equal(full.all.length, IMPERIAL_KEY_COUNT);
+  assert.equal(full.all[0].midi, IMPERIAL_MIDI_MIN);
+  assert.equal(full.all[0].noteName, 'C0');
+  assert.equal(full.all[9].midi, PIANO_MIDI_MIN);
+  assert.equal(full.all[9].noteName, 'A0');
+  assert.equal(full.all[full.all.length - 1].midi, PIANO_MIDI_MAX);
+  assert.equal(full.all[full.all.length - 1].noteName, 'C8');
+
+  // Extra bass keys map cleanly to A0.mp3 shifted down 1..9 semitones with longer release & wider bass pan
+  assert.equal(selectNearestSampleZone(12)?.id, 'A0');
+  assert.ok(Math.abs(semitoneToPlaybackRate(12, 21) - Math.pow(2, -9 / 12)) < 1e-9);
+  assert.ok(computeReleaseSeconds(12) > computeReleaseSeconds(21));
+  assert.ok(computeStereoPan(12) <= computeStereoPan(21));
 });

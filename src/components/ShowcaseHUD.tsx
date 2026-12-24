@@ -91,7 +91,7 @@ export function ShowcaseHUD({
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between">
       {/* Top-left editorial navigation & active piano title */}
-      <header className="flex flex-col items-start px-5 pt-5 sm:px-10 sm:pt-8">
+      <header className="flex w-full flex-col items-start bg-gradient-to-b from-[#09090b]/78 via-[#09090b]/30 to-transparent px-5 pb-8 pt-5 sm:px-10 sm:pb-10 sm:pt-8">
         <button
           type="button"
           onClick={onBackToGallery}
@@ -164,6 +164,7 @@ export function ShowcaseHUD({
               />
               <PlayControlsPanel
                 visible={playPanelOpen}
+                keyCount={piano.keyCount}
                 audio={audio}
                 volume={volume}
                 muted={muted}
@@ -313,8 +314,12 @@ export function ShowcaseHUD({
             {isAutoPlaying
               ? '內建樂曲自動演奏中 · 可拖曳旋轉或切換視角 · 點擊 Stop 結束演奏'
               : playMode
-                ? '點擊 3D 琴鍵或按 A–L / W E T Y U 演奏 · 空白處拖曳旋轉視角 · R 重置視角'
-                : '拖曳旋轉 · 滾輪縮放 · 點擊琴鍵試音 · R 重置視角 · H 隱藏控制列'}
+                ? piano.keyCount === 97
+                  ? '點擊 3D 琴鍵（含左側 9 顆 C0–G#0 黑面低音擴展鍵）或按 A–L / W E T Y U 演奏 · R 重置視角'
+                  : '點擊 3D 琴鍵或按 A–L / W E T Y U 演奏 · 空白處拖曳旋轉視角 · R 重置視角'
+                : piano.keyCount === 97
+                  ? '拖曳旋轉 · 滾輪縮放 · 點擊 97 鍵（含 C0–G#0 低音擴展）試音 · R 重置視角 · H 隱藏控制列'
+                  : '拖曳旋轉 · 滾輪縮放 · 點擊琴鍵試音 · R 重置視角 · H 隱藏控制列'}
           </p>
         )}
       </div>

@@ -8,8 +8,8 @@ import {
   PIANO_CATALOG,
 } from './pianos';
 
-test('piano catalog includes Steinway Model D and Yamaha CFX with unique identifiers and assets', () => {
-  assert.ok(PIANO_CATALOG.length >= 2);
+test('piano catalog includes Steinway Model D, Yamaha CFX, and Bösendorfer Imperial 290 with unique assets', () => {
+  assert.ok(PIANO_CATALOG.length >= 3);
   const ids = new Set(PIANO_CATALOG.map((p) => p.id));
   const models = new Set(PIANO_CATALOG.map((p) => p.model3D));
   const thumbs = new Set(PIANO_CATALOG.map((p) => p.thumbnailKey));
@@ -20,6 +20,9 @@ test('piano catalog includes Steinway Model D and Yamaha CFX with unique identif
 
   assert.ok(getPianoById('steinway-model-d'));
   assert.ok(getPianoById('yamaha-cfx'));
+  const imperial = getPianoById('bosendorfer-imperial-290');
+  assert.ok(imperial);
+  assert.equal(imperial?.keyCount, 97);
   assert.equal(getPianoById('unknown-piano'), null);
 });
 
@@ -48,6 +51,7 @@ test('every piano defines valid camera presets within orbit distance limits and 
 
 test('URL query helpers preserve unrelated flags when switching between gallery and exhibition views', () => {
   assert.equal(parsePianoIdFromSearch('?piano=yamaha-cfx'), 'yamaha-cfx');
+  assert.equal(parsePianoIdFromSearch('?piano=bosendorfer-imperial-290'), 'bosendorfer-imperial-290');
   assert.equal(parsePianoIdFromSearch('?piano=invalid'), null);
   assert.equal(parsePianoIdFromSearch(''), null);
 
@@ -60,4 +64,5 @@ test('URL query helpers preserve unrelated flags when switching between gallery 
     '?missingAudio=1'
   );
   assert.equal(buildPianoSearchQuery('?piano=steinway-model-d', null), '');
+  assert.equal(buildPianoSearchQuery('', 'bosendorfer-imperial-290'), '?piano=bosendorfer-imperial-290');
 });

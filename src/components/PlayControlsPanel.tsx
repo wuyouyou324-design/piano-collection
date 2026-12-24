@@ -8,6 +8,7 @@ import {
 
 interface PlayControlsPanelProps {
   visible: boolean;
+  keyCount?: 88 | 97;
   audio: AudioEngineSnapshot;
   volume: number;
   muted: boolean;
@@ -24,6 +25,7 @@ interface PlayControlsPanelProps {
  */
 export function PlayControlsPanel({
   visible,
+  keyCount = 88,
   audio,
   volume,
   muted,
@@ -200,7 +202,10 @@ export function PlayControlsPanel({
           aria-live="polite"
           data-testid="active-notes-readout"
         >
-          {chordText || '直接點擊 3D 琴鍵亦可演奏'}
+          {chordText ||
+            (keyCount === 97
+              ? '97 鍵 C0–G#0 低音擴展可直接點擊 3D 演奏'
+              : '直接點擊 3D 琴鍵亦可演奏')}
         </span>
       </div>
     </section>
